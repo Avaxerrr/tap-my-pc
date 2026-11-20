@@ -2,7 +2,7 @@
 
 ## Versions and QR visibility
 
-Current development versions are Windows desktop/API **0.16.9 (build 37)** and Android **0.18.4 (build 48)**. Open **About TapMyPC** in the Windows **Configure** drawer or Android **Settings** to copy version information, read the setup guide, view third-party licenses, or open the GitHub repository. Android includes the connected PC host version when available. The Android PC picker shows a green dot for connected or available PCs and a gray dot when a PC is unavailable. The phone learns wake settings from Windows 0.9.0 and newer and supports manual settings with earlier builds.
+Current development versions are Windows desktop/API **0.17.0 (build 38)** and Android **0.18.4 (build 48)**. Open **About TapMyPC** in the Windows **Configure** drawer or Android **Settings** to copy version information, read the setup guide, view third-party licenses, or open the GitHub repository. Android includes the connected PC host version when available. The Android PC picker shows a green dot for connected or available PCs and a gray dot when a PC is unavailable. The phone learns wake settings from Windows 0.9.0 and newer and supports manual settings with earlier builds.
 
 The desktop starts connections automatically on a Private/Domain network unless previously paused. The first QR appears automatically and hides after pairing. Use Add another phone for a new QR. Browser address and manual-code fallbacks are collapsed under optional details.
 
@@ -55,6 +55,12 @@ Address selection is refreshed on network changes and every ten seconds. The lis
 Codes last five minutes, accept one successful pairing, and close after five incorrect attempts. Generate another code for each additional phone. Up to 20 clients may be paired. A successful pairing stores a long-lived credential in that browser's local storage. Private browsing or clearing site data loses it.
 
 Select a paired device on the PC and revoke it to invalidate its credential immediately. Forget this connection on the website removes only that browser's saved copy; it does not revoke a credential that has been copied elsewhere.
+
+### Browser connection and wake test
+
+Open the PC’s HTTPS address and select **Connection & wake test → Check connection**. An API response before pairing confirms reachability from that browser. Open the same address on Android to check the phone’s Wi-Fi path when QR enrollment times out. After pairing, the panel shows the host version, listener addresses, last successful status time, and recent activity. It also shows the LAN adapter’s wake MAC and destination when the host provides them.
+
+For a wake test, leave the status page visible on a second PC, schedule **Sleep**, and send the wake packet from a router or another device on the target’s LAN. The browser reconnects when the target answers. **PC stats → Read PC stats** reads the existing PC Stats Tray snapshot when available. Power timers accept minutes or seconds.
 
 ## Pair the Android app with QR
 

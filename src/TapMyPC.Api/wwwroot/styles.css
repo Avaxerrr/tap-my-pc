@@ -76,6 +76,22 @@ p {
   padding: 25px;
   margin: 16px 0;
 }
+.card > summary {
+  cursor: pointer;
+  font-size: 18px;
+  font-weight: 600;
+}
+.test-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: 8px 12px;
+  font-size: 14px;
+}
+.test-details dt { color: var(--muted); }
+.test-details dd { margin: 0; overflow-wrap: anywhere; }
+.test-history { padding-inline-start: 22px; font-size: 13px; line-height: 1.6; }
+#test-paired { margin-top: 18px; }
+
 label {
   display: block;
   font-size: 12px;

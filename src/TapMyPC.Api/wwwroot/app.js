@@ -27,6 +27,7 @@ function setConnected(value) {
   $('remote').setAttribute('aria-busy', String(busy));
   document.querySelectorAll('#remote button,#remote input,#remote select').forEach(el => { el.disabled = !value || busy; });
   $('disconnect').disabled = false;
+  $('refresh-stats').disabled ||= readingStats;
   if (value && state) {
     ['volume', 'mute', 'volume-down', 'volume-up'].forEach(id => { $(id).disabled ||= !state.capabilities.audio; });
     document.querySelectorAll('[data-power],#timer-action option').forEach(el => {
@@ -44,16 +45,25 @@ function setConnected(value) {
 }
 
 async function api(path, method = 'GET', body) {
+  const requestToken = token;
   const response = await fetch('/api/v1' + path, {
-    method,
-    headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    method, cache: 'no-store',
+    headers: { ...(requestToken ? { Authorization: 'Bearer ' + requestToken } : {}), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(8000)
   });
   let result = {};
   try { result = await response.json(); } catch { /* HTTP status remains authoritative. */ }
   if (!response.ok) {
-    if (response.status === 401 && path !== '/pair') { localStorage.removeItem('tapMyPcToken'); token = ''; renderPairing(); }
-    throw new Error(result.error || 'Request failed (' + response.status + ').');
+    if (response.status === 401 && path !== '/pair' && requestToken && token === requestToken) {
+      localStorage.removeItem('tapMyPcToken');
+      token = '';
+      state = null;
+      lastSequence = null;
+      renderPairing();
+    }
+    const error = new Error(result.error || 'Request failed (' + response.status + ').');
+    error.status = response.status;
+    throw error;
   }
   return result;
 }
@@ -61,7 +71,104 @@ async function api(path, method = 'GET', body) {
 function renderPairing() {
   $('pairing').hidden = !!token;
   $('remote').hidden = !token;
-  if (!token) { setConnected(false); pendingDueAt = null; }
+  $('test-paired').hidden = !token;
+  if (!token) {
+    setConnected(false);
+    pendingDueAt = null;
+    $('stats-message').textContent = '';
+    $('stats-list').replaceChildren();
+  }
+}
+
+
+function renderTestStatus(message, failed = false) {
+  $('test-status').textContent = message;
+  $('test-status').classList.toggle('error', failed);
+}
+
+function renderTestDetails(snapshot) {
+  const network = snapshot.networkConnection;
+  const wake = network?.wakeOnLan;
+  $('test-host').textContent = [snapshot.pcName, snapshot.serverVersion].filter(Boolean).join(' · ');
+  $('test-lan').textContent = network?.localAddress || 'Unavailable';
+  $('test-tailnet').textContent = network?.tailscaleAddress || 'Unavailable';
+  $('test-last-seen').textContent = new Date().toLocaleTimeString();
+  $('test-wake-mac').textContent = wake?.mac || 'Unavailable';
+  $('test-wake-destination').textContent = wake ? wake.destination + ':' + wake.port : 'Unavailable';
+  const activity = (snapshot.activity || []).slice(0, 8).map(item =>
+    new Date(item.at).toLocaleTimeString() + ' · ' + item.phase + ' · ' + item.message);
+  if (!activity.length) activity.push('No recent activity');
+  const list = $('test-activity');
+  if (activity.length !== list.children.length || activity.some((line, index) => list.children[index].textContent !== line)) {
+    list.replaceChildren(...activity.map(line => element('li', line)));
+  }
+  const powerError = snapshot.scheduler.lastError;
+  $('test-power-error').hidden = !powerError;
+  $('test-power-error').textContent = powerError || '';
+}
+
+function connectionFailure(error) {
+  if (error.name === 'TimeoutError') return 'Timed out waiting for the TapMyPC API.';
+  if (error instanceof TypeError) return 'Browser could not reach the TapMyPC API.';
+  return error.message;
+}
+
+async function checkConnection() {
+  if (token && busy) return;
+  const button = $('test-connection');
+  button.disabled = true;
+  renderTestStatus('Checking…');
+  const started = performance.now();
+  try {
+    if (token) {
+      await refresh(true);
+    } else {
+      try { await api('/status'); }
+      catch (error) { if (error.status !== 401) throw error; }
+      if (!token) renderTestStatus('Reached the API in ' + Math.round(performance.now() - started) + ' ms. Pair to read PC status.');
+    }
+  } catch (error) {
+    if (!token) renderTestStatus(connectionFailure(error), true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+let readingStats = false;
+async function readStats() {
+  if (!connected || busy || readingStats) return;
+  readingStats = true;
+  setConnected(connected);
+  const requestToken = token;
+  $('stats-message').textContent = 'Reading PC stats…';
+  $('stats-list').replaceChildren();
+  try {
+    const { snapshot, stale } = await api('/monitoring');
+    if (token !== requestToken) return;
+    const metrics = snapshot?.metrics?.filter(metric => metric.available) || [];
+    $('stats-message').textContent = metrics.length
+      ? (stale ? 'Stale sample · ' : 'Sample · ') + new Date(snapshot.generatedAtUtc).toLocaleString()
+      : 'No readings available. Check that PC Stats Tray is producing data on the PC.';
+    for (const metric of metrics) {
+      $('stats-list').append(element('dt', metric.label), element('dd', String(metric.value ?? '—')));
+    }
+  } catch (error) {
+    if (token === requestToken) $('stats-message').textContent = connectionFailure(error);
+  } finally {
+    readingStats = false;
+    setConnected(connected);
+  }
+}
+
+function minimumPowerDelay(action) {
+  return ['Shutdown', 'Restart'].includes(action) ? 10 : 3;
+}
+
+function updateTimerBounds() {
+  const delay = $('timer-delay');
+  const seconds = $('timer-unit').value === '1';
+  delay.min = seconds ? minimumPowerDelay($('timer-action').value) : 1;
+  delay.max = seconds ? 86400 : 1440;
 }
 
 function renderAudio(audio) {
@@ -86,7 +193,13 @@ async function refresh(force = false) {
   refreshPromise = (async () => {
     try {
       const wasConnected = connected;
-      state = await api('/status');
+      const started = performance.now();
+      const requestToken = token;
+      const snapshot = await api('/status');
+      if (requestToken !== token) return;
+      state = snapshot;
+      renderTestDetails(state);
+      renderTestStatus('Connected · ' + Math.round(performance.now() - started) + ' ms');
       $('pc-name').textContent = state.pcName;
       renderAudio(state.audio);
       const bluetooth = state.bluetooth;
@@ -107,8 +220,9 @@ async function refresh(force = false) {
       if (!wasConnected) await refreshControls();
     } catch (error) {
       setConnected(false);
+      renderTestStatus(connectionFailure(error), true);
       const power = state?.scheduler.pending;
-      notice(power ? 'PC disconnected. The scheduled ' + power.action.toLowerCase() + ' may have started; completion cannot be confirmed.' : error.message + ' Check that the PC is awake and the host is running.', 'error');
+      notice(power ? 'PC disconnected. The scheduled ' + power.action.toLowerCase() + ' may have started. Check whether it reconnects after wake.' : connectionFailure(error), 'error');
     } finally { refreshPromise = null; }
   })();
   return refreshPromise;
@@ -178,8 +292,13 @@ for (const [id, enabled] of [['bluetooth-on', true], ['bluetooth-off', false]]) 
   await command('/bluetooth', 'PUT', { enabled }, 'Turning Bluetooth ' + (enabled ? 'on' : 'off') + '…', event.currentTarget);
 });
 $('display-off').addEventListener('click', event => command('/display/off', 'POST', {}, 'Requesting monitors off…', event.currentTarget));
-document.querySelectorAll('[data-power]').forEach(button => button.addEventListener('click', () => confirmPower(button.dataset.power, ['Shutdown', 'Restart'].includes(button.dataset.power) ? 10 : 3, button)));
-$('timer-form').addEventListener('submit', event => { event.preventDefault(); confirmPower($('timer-action').value, Number($('timer-minutes').value) * 60, event.submitter); });
+document.querySelectorAll('[data-power]').forEach(button => button.addEventListener('click', () => confirmPower(button.dataset.power, minimumPowerDelay(button.dataset.power), button)));
+$('timer-action').addEventListener('change', updateTimerBounds);
+$('timer-unit').addEventListener('change', updateTimerBounds);
+$('timer-form').addEventListener('submit', event => {
+  event.preventDefault();
+  confirmPower($('timer-action').value, Number($('timer-delay').value) * Number($('timer-unit').value), event.submitter);
+});
 function cancelTimer(event) { if (state?.scheduler.pending) command('/power/' + state.scheduler.pending.id, 'DELETE', undefined, 'Canceling the pending action…', event.currentTarget); }
 $('cancel-timer').addEventListener('click', cancelTimer);
 $('cancel-live-action').addEventListener('click', cancelTimer);
@@ -188,8 +307,13 @@ $('disconnect').addEventListener('click', () => {
   if (busy) return;
   localStorage.removeItem('tapMyPcToken'); token = ''; state = null; lastSequence = null;
   renderPairing();
-  notice('Connection forgotten on this phone. Revoke it on the PC to invalidate its credential.');
+  renderTestStatus('Ready to check');
+  notice('Connection forgotten in this browser. Revoke it on the PC to invalidate its credential.');
 });
+$('test-origin').textContent = location.origin;
+$('test-connection').addEventListener('click', checkConnection);
+$('refresh-stats').addEventListener('click', readStats);
+updateTimerBounds();
 renderPairing();
 refresh();
 setInterval(refresh, 2000);
