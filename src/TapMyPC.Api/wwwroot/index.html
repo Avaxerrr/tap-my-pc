@@ -22,7 +22,7 @@
         <dt>Wake adapter MAC</dt><dd id="test-wake-mac">—</dd>
         <dt>Wake destination</dt><dd id="test-wake-destination">—</dd>
       </dl>
-      <p>For a wake test, leave this tab open, put the workstation to sleep, then use the ASUS Wake on LAN page from the second PC. The browser checks for reconnection while this tab is visible.</p>
+      <p>For a wake test, copy the target MAC while this PC is awake. Use Wake PC on the browser remote of another awake PC on the same LAN. Leave this tab visible to track when this PC reconnects.</p>
       <h3>Recent activity</h3>
       <ol id="test-activity" class="test-history"><li>No recent activity</li></ol>
       <p id="test-power-error" class="error" hidden></p>
@@ -35,6 +35,23 @@
   <div id="remote" hidden>
     <aside id="live-action" hidden aria-live="polite"><div><strong id="live-action-title"></strong><span id="live-action-time"></span></div><button id="cancel-live-action">Cancel</button></aside>
     <section class="card"><h2>Power</h2><div class="grid"><button id="display-off">◐<span>Monitors off</span></button><button data-power="Lock">▣<span>Lock PC</span></button><button data-power="Sleep">☾<span>Sleep</span></button><button data-power="Hibernate">◌<span>Hibernate</span></button></div></section>
+    <section class="card">
+      <h2>Wake PC</h2>
+      <p id="wake-relay-note">Use this page on an awake PC on the target's network. Enter the sleeping PC's Ethernet or Wi-Fi MAC.</p>
+      <form id="wake-form">
+        <label for="wake-target">Target MAC address</label>
+        <div class="row output-row">
+          <input id="wake-target" maxlength="17" required autocomplete="off" spellcheck="false" placeholder="00:11:22:33:44:55" aria-describedby="wake-relay-note">
+          <button type="submit" id="send-wake" class="primary">Wake PC</button>
+        </div>
+      </form>
+    </section>
+    <details class="card" id="stats-panel" open>
+      <summary>PC stats</summary>
+      <p id="stats-message" role="status">Waiting for PC stats…</p>
+      <dl id="stats-list" class="test-details"></dl>
+      <button id="refresh-stats">Refresh stats</button>
+    </details>
     <section class="card"><div class="section-heading"><div><span class="eyebrow">01 / SOUND</span><h2>Set the mood.</h2></div><span id="volume-value" class="large-value">—</span></div>
       <label for="volume">Master volume</label><input type="range" id="volume" min="0" max="100" value="0"><div class="row"><button id="volume-down" aria-label="Volume down">− Volume</button><button id="mute">Mute</button><button id="volume-up" aria-label="Volume up">+ Volume</button></div>
       <label for="audio-output">Audio output</label><div class="row output-row"><select id="audio-output" aria-label="Audio output"><option value="">Loading outputs…</option></select><button id="apply-output">Use output</button></div>
@@ -52,7 +69,6 @@
     <div class="device-toolbar"><span class="eyebrow">DEVICES &amp; SHORTCUTS</span><button id="refresh-devices" class="text-button">Refresh devices</button></div>
     <section class="card"><span class="eyebrow">05 / DISPLAYS</span><h2>Your monitors.</h2><div id="monitor-list"><p>Loading monitor controls…</p></div></section>
     <section class="card"><span class="eyebrow">06 / SHORTCUTS</span><h2>One tap away.</h2><p id="shortcut-empty">Add approved apps and websites in the PC app, then refresh devices here.</p><div id="shortcut-list" class="shortcut-grid"></div></section>
-    <section class="card"><h2>PC stats</h2><button id="refresh-stats">Read PC stats</button><p id="stats-message" role="status"></p><dl id="stats-list" class="test-details"></dl></section>
     <footer><span id="pc-name">Your PC</span><button id="disconnect" class="text-button">Forget this connection</button></footer>
   </div>
   <dialog id="confirm-dialog"><form method="dialog"><span class="eyebrow">POWER CONTROL</span><h2 id="confirm-title">Confirm action</h2><p id="confirm-description"></p><div class="row"><button value="cancel">Keep PC on</button><button value="confirm" class="primary">Confirm</button></div></form></dialog>

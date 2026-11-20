@@ -20,6 +20,7 @@ Successful authenticated requests also refresh a transient desktop presence indi
 | POST | `/api/v1/pair/qr` | `{"secret":"<64 hex characters>","name":"My Android"}` | 200 `{"token":"..."}` |
 | GET | `/api/v1/status` | None | 200 status object below |
 | GET | `/api/v1/monitoring` | None | 200 monitoring response below |
+| POST | `/api/v1/wake` | `{"mac":"02:10:20:30:40:50"}` | 200 accepted with send feedback, or 422 when the relay is unavailable |
 | GET | `/api/v1/remote-desktop` | WebSocket upgrade | 101 binary VNC stream for an approved phone over LAN or Tailscale |
 | GET | `/api/v1/remote-desktop/audio` | WebSocket upgrade | 101 Opus stream for the authorized active viewer |
 | PUT | `/api/v1/audio/volume` | `{"volume":35}` | 200 `{"accepted":true}` |
@@ -50,6 +51,10 @@ Open `wss://<PC>/api/v1/remote-desktop/audio` with the same pinned TLS identity 
 Each server-to-client binary message is one raw Opus packet with 20 ms of stereo audio at 48 kHz. The flow can pause while the selected Windows endpoint is silent. Close the WebSocket to end audio while keeping the viewer open. Closing the viewer, revoking audio or desktop permission, revoking the pairing, or stopping the listener ends capture.
 
 The audio upgrade returns 401 for a missing or invalid bearer token, 403 for missing audio permission, 404 when the listener does not expose audio, 400 for missing upgrade or subprotocol, and 409 if the viewer is unavailable or an audio stream is already open. A capture failure can close an open audio stream with code 1011. [Setup](setup.md#play-pc-audio-on-android)
+
+## Browser wake relay
+
+Authenticated status includes `wakeRelayAvailable` on hosts with the browser wake relay. When true, the awake host can send a magic packet to a different PC on its active LAN. The request accepts a six-byte unicast MAC address. The host chooses the source interface, broadcast destination, and UDP port. The API requires the usual bearer authentication and does not retry the send. A successful response indicates packet submission to the local network stack. Check the target PC separately for wake confirmation.
 
 ## Monitoring
 

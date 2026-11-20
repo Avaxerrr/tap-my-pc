@@ -10,6 +10,7 @@ using Microsoft.Extensions.Time.Testing;
 using TapMyPC.Api;
 using TapMyPC.Core.Devices;
 using TapMyPC.Core.Monitoring;
+using TapMyPC.Core.Networking;
 using TapMyPC.Core.Shortcuts;
 using TapMyPC.Core.Timers;
 
@@ -21,6 +22,7 @@ public sealed class ApiTests : IAsyncLifetime
     private readonly FakeBluetooth bluetooth = new();
     private readonly FakeHardware hardware = new();
     private readonly TestMonitoringSource monitoring = new();
+    private readonly CapturingWakeSender wake = new();
     private readonly FakeShortcutLauncher shortcutLauncher = new();
     private readonly ShortcutCatalog shortcuts;
     private readonly FakeTimeProvider clock = new();
@@ -38,7 +40,9 @@ public sealed class ApiTests : IAsyncLifetime
             .CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
         certificate = X509CertificateLoader.LoadPkcs12(generated.Export(X509ContentType.Pfx), null, X509KeyStorageFlags.UserKeySet);
         app = await ApiHost.StartAsync(IPAddress.Loopback, 0, certificate, device, pairing, scheduler, bluetooth: bluetooth, outputs: hardware, monitors: hardware, shortcuts: shortcuts, bluetoothConnection: () => new(true, "10:6F:D9:9E:80:F0", TapMyPC.Core.Bluetooth.BluetoothConnectionInfo.ServiceUuid),
-            networkConnection: () => new("https://192.168.12.37:45831", null, new("02:00:00:00:00:01", "192.168.12.255")), monitoring: monitoring);
+            networkConnection: () => new("https://192.168.12.37:45831", null, new("02:00:00:00:00:01", "192.168.12.255")), monitoring: monitoring,
+            wakeRelay: new(() => new NetworkAddress("192.168.12.37", "Test LAN", false, true,
+                WakeOnLan: new("02:00:00:00:00:01", "192.168.12.255")), wake, scheduler.Activity));
         // Test-only pinning of this ephemeral certificate. Production clients must verify the host identity.
         var handler = new HttpClientHandler { ServerCertificateCustomValidationCallback = (_, cert, _, _) => cert?.Thumbprint == certificate.Thumbprint };
         client = new HttpClient(handler) { BaseAddress = new Uri(app.Urls.Single()) };
@@ -71,6 +75,39 @@ public sealed class ApiTests : IAsyncLifetime
         Assert.Equal("我的手機", Assert.Single(pairing.Clients).Name);
         Assert.Equal(RemoteTransport.WiFi, Assert.Single(pairing.ActiveClients).Transport);
         await btApp.StopAsync();
+    }
+
+    [Fact]
+    public async Task WakeRelayRequiresPairingAndSendsOnceToItsOwnLanBroadcast()
+    {
+        const string target = "02:10:20:30:40:50";
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync("/api/v1/wake", new { mac = target })).StatusCode);
+        await Authenticate();
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/v1/wake", new { mac = "FF:FF:FF:FF:FF:FF" })).StatusCode);
+        Assert.Empty(wake.Sends);
+
+        var response = await client.PostAsJsonAsync("/api/v1/wake", new { mac = target, destination = "203.0.113.7", port = 1234 });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("Requested", result.GetProperty("feedback").GetProperty("phase").GetString());
+        var (source, destination, packet) = Assert.Single(wake.Sends);
+        Assert.Equal(IPAddress.Parse("192.168.12.37"), source);
+        Assert.Equal(new IPEndPoint(IPAddress.Parse("192.168.12.255"), 9), destination);
+        Assert.Equal(102, packet.Length);
+        Assert.All(packet[..6], octet => Assert.Equal(0xff, octet));
+        foreach (var repetition in packet[6..].Chunk(6))
+            Assert.Equal(Convert.FromHexString("021020304050"), repetition);
+    }
+
+    private sealed class CapturingWakeSender : IWakePacketSender
+    {
+        public List<(IPAddress Source, IPEndPoint Destination, byte[] Packet)> Sends { get; } = [];
+
+        public Task SendAsync(IPAddress source, IPEndPoint destination, ReadOnlyMemory<byte> packet, CancellationToken cancellationToken)
+        {
+            Sends.Add((source, destination, packet.ToArray()));
+            return Task.CompletedTask;
+        }
     }
 
     [Fact]

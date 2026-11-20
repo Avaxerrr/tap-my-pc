@@ -14,6 +14,7 @@ using TapMyPC.Core.Networking;
 using TapMyPC.Core.Shortcuts;
 using TapMyPC.Core.Timers;
 using TapMyPC.Windows.Audio;
+using TapMyPC.Windows.Networking;
 using TapMyPC.Windows.Settings;
 
 namespace TapMyPC.Desktop.Connections;
@@ -30,6 +31,7 @@ internal sealed class ConnectionListenerHost
     private readonly ShortcutCatalog? shortcuts;
     private readonly IMonitorController? monitors;
     private readonly IMonitoringSource monitoring;
+    private readonly WakeOnLanRelay wakeRelay;
     private readonly Func<IReadOnlyList<NetworkAddress>> readNetworkAddresses;
     private readonly Func<string> readPort;
     private readonly BluetoothConnectionHost? bluetoothHost;
@@ -39,7 +41,7 @@ internal sealed class ConnectionListenerHost
     private WebApplication? tailscaleServer;
     private IPAddress? listeningAddress;
     private IPAddress? listeningTailscaleAddress;
-    private volatile WakeOnLanInfo? listeningWakeOnLan;
+    private volatile NetworkAddress? listeningLanAdapter;
     private X509Certificate2? certificate;
     private ConnectionAdvertisement? advertisement;
     private int remoteDesktopRevision;
@@ -67,6 +69,7 @@ internal sealed class ConnectionListenerHost
         this.shortcuts = shortcuts;
         this.monitors = monitors;
         this.monitoring = monitoring;
+        wakeRelay = new(() => HasLanListener ? listeningLanAdapter : null, new WindowsWakePacketSender(), scheduler.Activity);
         this.readNetworkAddresses = readNetworkAddresses;
         this.readPort = readPort;
         if (enableBluetoothTransport)
@@ -91,7 +94,7 @@ internal sealed class ConnectionListenerHost
     public NetworkConnectionInfo NetworkConnection => new(
         HasLanListener ? $"https://{listeningAddress}:{readPort()}" : null,
         HasTailscaleListener ? TailscaleUrl : null,
-        HasLanListener ? listeningWakeOnLan : null);
+        HasLanListener ? listeningLanAdapter?.WakeOnLan : null);
 
     // The caller marshals these events to the UI dispatcher and serializes listener operations.
     public event Action<bool>? RecheckRequested;
@@ -156,7 +159,7 @@ internal sealed class ConnectionListenerHost
             await lanServer.DisposeAsync();
             lanServer = null;
             listeningAddress = null;
-            listeningWakeOnLan = null;
+            listeningLanAdapter = null;
             pairing.ClearPresence(RemoteTransport.WiFi);
         }
         if (tailscaleServer is not null && !Equals(tailIp, listeningTailscaleAddress))
@@ -205,8 +208,8 @@ internal sealed class ConnectionListenerHost
             }
         }
 
-        listeningWakeOnLan = listeningAddress is null ? null
-            : available.FirstOrDefault(n => !n.IsTailscale && n.Address == listeningAddress.ToString())?.WakeOnLan;
+        listeningLanAdapter = listeningAddress is null ? null
+            : available.FirstOrDefault(n => !n.IsTailscale && n.Address == listeningAddress.ToString());
         return errors;
     }
 
@@ -222,7 +225,8 @@ internal sealed class ConnectionListenerHost
             monitoring: monitoring,
             remoteDesktopPort: 5900,
             remoteDesktopRevision: () => Volatile.Read(ref remoteDesktopRevision),
-            remoteDesktopAudio: remoteDesktopAudio);
+            remoteDesktopAudio: remoteDesktopAudio,
+            wakeRelay: wakeRelay);
 
     public Task StopBluetoothAsync() => bluetoothHost?.StopAsync() ?? Task.CompletedTask;
 
@@ -244,7 +248,7 @@ internal sealed class ConnectionListenerHost
         }
         listeningAddress = null;
         listeningTailscaleAddress = null;
-        listeningWakeOnLan = null;
+        listeningLanAdapter = null;
         certificate?.Dispose();
         certificate = null;
         pairing.ClearPresence(RemoteTransport.WiFi);

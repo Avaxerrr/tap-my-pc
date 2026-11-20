@@ -18,6 +18,7 @@ using TapMyPC.Core.Display;
 using TapMyPC.Core.Shortcuts;
 using TapMyPC.Core.Timers;
 using TapMyPC.Core.Monitoring;
+using TapMyPC.Core.Networking;
 
 namespace TapMyPC.Api;
 
@@ -33,7 +34,7 @@ public static class ApiHost
     }
 
     public static async Task<WebApplication> StartAsync(IPAddress address, int port, X509Certificate2 certificate,
-        IDeviceController device, PairingService pairing, PowerScheduler scheduler, CancellationToken cancellationToken = default, IBluetoothController? bluetooth = null, IAudioOutputController? outputs = null, ShortcutCatalog? shortcuts = null, IMonitorController? monitors = null, Func<BluetoothConnectionInfo?>? bluetoothConnection = null, RemoteTransport transport = RemoteTransport.WiFi, Func<TapMyPC.Core.Networking.NetworkConnectionInfo?>? networkConnection = null, IMonitoringSource? monitoring = null, int? remoteDesktopPort = null, Func<int>? remoteDesktopRevision = null, IRemoteDesktopAudioSource? remoteDesktopAudio = null)
+        IDeviceController device, PairingService pairing, PowerScheduler scheduler, CancellationToken cancellationToken = default, IBluetoothController? bluetooth = null, IAudioOutputController? outputs = null, ShortcutCatalog? shortcuts = null, IMonitorController? monitors = null, Func<BluetoothConnectionInfo?>? bluetoothConnection = null, RemoteTransport transport = RemoteTransport.WiFi, Func<TapMyPC.Core.Networking.NetworkConnectionInfo?>? networkConnection = null, IMonitoringSource? monitoring = null, int? remoteDesktopPort = null, Func<int>? remoteDesktopRevision = null, IRemoteDesktopAudioSource? remoteDesktopAudio = null, WakeOnLanRelay? wakeRelay = null)
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [], ApplicationName = typeof(ApiHost).Assembly.FullName });
         builder.Logging.ClearProviders();
@@ -53,6 +54,7 @@ public static class ApiHost
         });
         var app = builder.Build();
         var commands = new RemoteCommands(device, scheduler.Activity);
+        var lanWake = transport == RemoteTransport.Bluetooth ? null : wakeRelay;
         var desktopPort = transport == RemoteTransport.Bluetooth ? null : remoteDesktopPort;
         app.Use(async (context, next) =>
         {
@@ -126,10 +128,15 @@ public static class ApiHost
             try { if (capabilities.Audio) audio = device.ReadAudio(); } catch { capabilities = capabilities with { Audio = false }; }
             var bluetoothState = bluetooth is null ? new BluetoothStatus(false, false, BluetoothRadioState.Unavailable, "Bluetooth control is unavailable.") : await bluetooth.ReadAsync();
             var desktopEnabled = desktopPort.HasValue && pairing.AllowsRemoteDesktop((Guid)context.Items[ClientIdKey]!);
-            return Results.Ok(new { serverVersion = typeof(ApiHost).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion, bluetooth = bluetoothState, bluetoothConnection = bluetoothConnection?.Invoke(), networkConnection = networkConnection?.Invoke(), pcName = Environment.MachineName, capabilities, remoteDesktopEnabled = desktopEnabled,
+            return Results.Ok(new { serverVersion = typeof(ApiHost).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion, wakeRelayAvailable = lanWake?.IsAvailable == true, bluetooth = bluetoothState, bluetoothConnection = bluetoothConnection?.Invoke(), networkConnection = networkConnection?.Invoke(), pcName = Environment.MachineName, capabilities, remoteDesktopEnabled = desktopEnabled,
                 remoteDesktopAudioEnabled = desktopEnabled && remoteDesktopAudio is not null
                     ? pairing.AllowsRemoteDesktopAudio((Guid)context.Items[ClientIdKey]!) : (bool?)null,
                 remoteDesktopRevision = desktopEnabled ? remoteDesktopRevision?.Invoke() : null, supportsImmediatePower = true, audio, scheduler = scheduler.State, activity = scheduler.Activity.Recent, serverTime = DateTimeOffset.UtcNow });
+        });
+        app.MapPost("/api/v1/wake", async (WakeRequest request, CancellationToken cancellation) =>
+        {
+            if (lanWake is null) throw new NotSupportedException("Use the browser remote on a PC with local network connections enabled.");
+            return Results.Ok(new { accepted = true, feedback = await lanWake.WakeAsync(request.Mac, cancellation) });
         });
         app.MapGet("/api/v1/monitoring", async (CancellationToken cancellation) =>
         {

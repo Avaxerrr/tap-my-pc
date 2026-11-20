@@ -2,7 +2,7 @@
 
 ## Versions and QR visibility
 
-Current development versions are Windows desktop/API **0.17.0 (build 38)** and Android **0.18.4 (build 48)**. Open **About TapMyPC** in the Windows **Configure** drawer or Android **Settings** to copy version information, read the setup guide, view third-party licenses, or open the GitHub repository. Android includes the connected PC host version when available. The Android PC picker shows a green dot for connected or available PCs and a gray dot when a PC is unavailable. The phone learns wake settings from Windows 0.9.0 and newer and supports manual settings with earlier builds.
+Current development versions are Windows desktop/API **0.18.0 (build 39)** and Android **0.18.4 (build 48)**. Open **About TapMyPC** in the Windows **Configure** drawer or Android **Settings** to copy version information, read the setup guide, view third-party licenses, or open the GitHub repository. Android includes the connected PC host version when available. The Android PC picker shows a green dot for connected or available PCs and a gray dot when a PC is unavailable. The phone learns wake settings from Windows 0.9.0 and newer and supports manual settings with earlier builds.
 
 The desktop starts connections automatically on a Private/Domain network unless previously paused. The first QR appears automatically and hides after pairing. Use Add another phone for a new QR. Browser address and manual-code fallbacks are collapsed under optional details.
 
@@ -60,7 +60,9 @@ Select a paired device on the PC and revoke it to invalidate its credential imme
 
 Open the PC’s HTTPS address and select **Connection & wake test → Check connection**. An API response before pairing confirms reachability from that browser. Open the same address on Android to check the phone’s Wi-Fi path when QR enrollment times out. After pairing, the panel shows the host version, listener addresses, last successful status time, and recent activity. It also shows the LAN adapter’s wake MAC and destination when the host provides them.
 
-For a wake test, leave the status page visible on a second PC, schedule **Sleep**, and send the wake packet from a router or another device on the target’s LAN. The browser reconnects when the target answers. **PC stats → Read PC stats** reads the existing PC Stats Tray snapshot when available. Power timers accept minutes or seconds.
+For a wake test, run TapMyPC 0.18.0 or later on the workstation and a second awake Windows PC on the same LAN. Enable local network connections on the sender. Open and pair with both PCs’ browser remotes in separate tabs. Copy the workstation’s **Wake adapter MAC** while it is awake. Put the workstation to sleep, then enter its MAC and select **Wake PC** on the sender’s tab. The sender reports that it sent the packet. Switch to the workstation’s tab to check for reconnection.
+
+**PC stats** appears after pairing and refreshes every five seconds while open in a visible tab. It shows readings from PC Stats Tray (**Show Stats → Local apps**) on the PC whose page you opened. **Refresh stats** requests a fresh sample on demand. Power timers accept minutes or seconds.
 
 ## Pair the Android app with QR
 

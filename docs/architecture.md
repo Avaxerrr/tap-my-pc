@@ -90,6 +90,10 @@ Windows computes a subnet broadcast address from the active LAN listener’s ada
 
 After Windows resumes, the desktop restarts the RFCOMM listener if connections are enabled. Android discards a failed status connection and opens a fresh connection during recovery. The Windows host keeps its paired-client records, identity, and pending timers during listener recovery.
 
+## Browser Wake-on-LAN relay
+
+A paired browser can ask an awake TapMyPC host to wake another computer on its active LAN. The wake command validates a six-byte unicast MAC and builds one magic packet. The Windows sender binds its UDP socket to the current LAN adapter and sends to that adapter’s computed subnet broadcast, using port 9. The target MAC is the only client-supplied parameter. The relay is available on the local and Tailscale HTTPS listeners when the host has an active local listener with wake metadata. Activity reports the send attempt and result. The target computer’s own browser remote confirms when its API becomes reachable.
+
 ## Android home-screen controls
 
 Android's launcher shortcuts target the currently selected saved PC. Each widget instead stores its own opaque profile ID, name, and last result. A bounded, one-shot Flutter engine reads the existing secure profiles for widget setup, Wake-on-LAN, and explicit network status refresh. Wake uses the existing sender. Refresh uses the pinned client and saved Wi-Fi or Tailscale endpoints for that PC. The launcher receives no addresses or credentials. Remote Desktop requests pass through a private Android activity to the existing Flutter viewer flow, which checks the target's authenticated status and permissions before opening it.

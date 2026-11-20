@@ -6,10 +6,10 @@ TapMyPC is a personal remote for a Windows PC. Use the Flutter Android app or th
 
 | Component | Current development version |
 | --- | --- |
-| Windows desktop and API | **0.17.0 (build 38)** |
+| Windows desktop and API | **0.18.0 (build 39)** |
 | Android | **0.18.4 (build 48)** |
 
-Windows 0.17.0 adds browser connection and wake diagnostics, PC stats, and power timers in seconds.
+Windows 0.18.0 adds a browser Wake PC action through another awake TapMyPC host on the target’s LAN and refreshes PC stats while the panel is open.
 
 Android 0.18.4 clarifies the QR pairing review and adds availability dots to the PC picker.
 

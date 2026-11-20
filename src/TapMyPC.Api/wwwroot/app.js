@@ -28,6 +28,8 @@ function setConnected(value) {
   document.querySelectorAll('#remote button,#remote input,#remote select').forEach(el => { el.disabled = !value || busy; });
   $('disconnect').disabled = false;
   $('refresh-stats').disabled ||= readingStats;
+  $('send-wake').disabled ||= !state?.wakeRelayAvailable;
+  $('wake-target').disabled ||= !state?.wakeRelayAvailable;
   if (value && state) {
     ['volume', 'mute', 'volume-down', 'volume-up'].forEach(id => { $(id).disabled ||= !state.capabilities.audio; });
     document.querySelectorAll('[data-power],#timer-action option').forEach(el => {
@@ -75,7 +77,8 @@ function renderPairing() {
   if (!token) {
     setConnected(false);
     pendingDueAt = null;
-    $('stats-message').textContent = '';
+    lastStatsSample = '';
+    $('stats-message').textContent = 'Waiting for PC stats…';
     $('stats-list').replaceChildren();
   }
 }
@@ -103,6 +106,9 @@ function renderTestDetails(snapshot) {
     list.replaceChildren(...activity.map(line => element('li', line)));
   }
   const powerError = snapshot.scheduler.lastError;
+  $('wake-relay-note').textContent = snapshot.wakeRelayAvailable
+    ? "Send a magic packet from this PC to another PC on its local network. Enter the target's MAC address."
+    : 'Start local network connections on this awake PC to send a wake packet.';
   $('test-power-error').hidden = !powerError;
   $('test-power-error').textContent = powerError || '';
 }
@@ -135,25 +141,33 @@ async function checkConnection() {
 }
 
 let readingStats = false;
+let lastStatsSample = '';
+
 async function readStats() {
-  if (!connected || busy || readingStats) return;
+  if (!connected || busy || readingStats || !$('stats-panel').open || document.hidden) return;
   readingStats = true;
-  setConnected(connected);
+  $('refresh-stats').disabled = true;
   const requestToken = token;
-  $('stats-message').textContent = 'Reading PC stats…';
-  $('stats-list').replaceChildren();
   try {
     const { snapshot, stale } = await api('/monitoring');
     if (token !== requestToken) return;
     const metrics = snapshot?.metrics?.filter(metric => metric.available) || [];
-    $('stats-message').textContent = metrics.length
-      ? (stale ? 'Stale sample · ' : 'Sample · ') + new Date(snapshot.generatedAtUtc).toLocaleString()
-      : 'No readings available. Check that PC Stats Tray is producing data on the PC.';
-    for (const metric of metrics) {
-      $('stats-list').append(element('dt', metric.label), element('dd', String(metric.value ?? '—')));
+    if (!metrics.length) {
+      $('stats-list').replaceChildren();
+      lastStatsSample = '';
+      $('stats-message').textContent = 'No readings available. On this PC, start PC Stats Tray and choose Show Stats → Local apps.';
+      return;
     }
+
+    lastStatsSample = new Date(snapshot.generatedAtUtc).toLocaleString();
+    $('stats-message').textContent = (stale ? 'Stale sample · ' : 'Sample · ') + lastStatsSample;
+    $('stats-list').replaceChildren(...metrics.flatMap(metric => [
+      element('dt', metric.label), element('dd', String(metric.value ?? '—'))
+    ]));
   } catch (error) {
-    if (token === requestToken) $('stats-message').textContent = connectionFailure(error);
+    if (token === requestToken) {
+      $('stats-message').textContent = connectionFailure(error) + (lastStatsSample ? ' Last sample · ' + lastStatsSample : '');
+    }
   } finally {
     readingStats = false;
     setConnected(connected);
@@ -217,10 +231,14 @@ async function refresh(force = false) {
       } else if (!wasConnected) notice('Connected. Your remote is ready.', 'info', false);
       if (latest) lastSequence = latest.sequence;
       setConnected(true);
-      if (!wasConnected) await refreshControls();
+      if (!wasConnected) {
+        void readStats();
+        await refreshControls();
+      }
     } catch (error) {
       setConnected(false);
       renderTestStatus(connectionFailure(error), true);
+      if (token) $('stats-message').textContent = lastStatsSample ? 'PC offline · Last sample ' + lastStatsSample : 'PC offline';
       const power = state?.scheduler.pending;
       notice(power ? 'PC disconnected. The scheduled ' + power.action.toLowerCase() + ' may have started. Check whether it reconnects after wake.' : connectionFailure(error), 'error');
     } finally { refreshPromise = null; }
@@ -313,12 +331,24 @@ $('disconnect').addEventListener('click', () => {
 $('test-origin').textContent = location.origin;
 $('test-connection').addEventListener('click', checkConnection);
 $('refresh-stats').addEventListener('click', readStats);
+$('stats-panel').addEventListener('toggle', readStats);
+$('wake-form').addEventListener('submit', event => {
+  event.preventDefault();
+  if (!state?.wakeRelayAvailable) return;
+  command('/wake', 'POST', { mac: $('wake-target').value.trim() }, 'Sending wake packet…', event.submitter);
+});
 updateTimerBounds();
 renderPairing();
 refresh();
 setInterval(refresh, 2000);
 setInterval(renderCountdown, 1000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+setInterval(readStats, 5000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    refresh();
+    readStats();
+  }
+});
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
