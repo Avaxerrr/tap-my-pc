@@ -2,7 +2,13 @@
 
 ## Versions and QR visibility
 
-Current development versions are Windows desktop/API **0.18.0 (build 39)** and Android **0.18.4 (build 48)**. Open **About TapMyPC** in the Windows **Configure** drawer or Android **Settings** to copy version information, read the setup guide, view third-party licenses, or open the GitHub repository. Android includes the connected PC host version when available. The Android PC picker shows a green dot for connected or available PCs and a gray dot when a PC is unavailable. The phone learns wake settings from Windows 0.9.0 and newer and supports manual settings with earlier builds.
+Current development versions are Windows desktop/API **0.19.14 (build 54)** and Android **0.19.11 (build 61)**. Open **About TapMyPC** in the Windows **Configure** drawer or Android **Settings** to copy version information, read the setup guide, view third-party licenses, or open the GitHub repository. Android includes the connected PC host version when available. The Android PC picker shows a green dot for connected or available PCs and a gray dot when a PC is unavailable. The phone learns wake settings from Windows 0.9.0 and newer and supports manual settings with earlier builds.
+
+Windows 0.19.14 requires a matching executable for positive firewall allowance evidence. Rules exposed without an executable path, including packaged-app entries, no longer incorrectly suppress TapMyPC’s setup prompt.
+
+Windows 0.19.13 logs Bluetooth API request IDs, elapsed times and listener/stream events. Android 0.19.11 checks one preferred route separately while maintaining live status on working Tailscale/Bluetooth connections, and labels Bluetooth diagnostic requests directly.
+
+Windows 0.19.12 and Android 0.19.10 add authenticated alternative LAN recovery hints, refresh Android discovery during offline recovery, and update diagnostics live while open. Hints do not open extra listeners or approve Public networks. Automatic Ethernet-to-Wi-Fi and return were verified on the owner’s home network; precise recovery timing and broader device coverage remain matrix checks.
 
 The desktop starts connections automatically on a Private/Domain network unless previously paused. The first QR appears automatically and hides after pairing. Use Add another phone for a new QR. Browser address and manual-code fallbacks are collapsed under optional details.
 
@@ -26,7 +32,7 @@ Start connections on the PC with Bluetooth on. Connect Android over Wi-Fi once t
 
 Certificates renew automatically within 30 days of expiry using the same PC identity key. An expired certificate can also renew when its private key remains available. Install/update Android first and let it connect once to learn the key before updating a PC whose certificate is near expiry; old leaf-only profiles otherwise require a fresh QR after renewal.
 
-For a missing/unusable PC key, open Configure > Advanced Network & Security > Reset connection identity and confirm Reset and revoke all phones. All phones must pair again. Pending timers, shortcuts, preferences, and the remembered Start/Stop choice remain. On Android select that PC and use Settings > Re-pair selected PC, then scan/confirm the new QR or use its new manual fingerprint/code. Other saved PC profiles remain.
+For a missing/unusable PC key, open Configure > Connections > Reset connection identity and confirm Reset and revoke all phones. All phones must pair again. Pending timers, shortcuts, preferences, and the remembered Start/Stop choice remain. On Android select that PC and use Settings > Re-pair selected PC, then scan/confirm the new QR or use its new manual fingerprint/code. Other saved PC profiles remain.
 
 Reset also works while connections are paused. If the network is unavailable/untrusted, reconnect to a trusted network and start connections before pairing. Check an incorrect PC/phone clock before resetting: certificates outside their validity dates are rejected. Browsers need a new manually verified self-signed certificate exception after renewal/reset. See [connection trust and migration](mobile-connections.md#certificate-renewal-and-recovery).
 
@@ -138,7 +144,13 @@ Browser certificate inspection and exception controls vary. An IP change or cert
 
 ## Windows Firewall
 
-The app does not automatically create firewall rules, request elevation, or change the network profile. Localhost testing needs no inbound LAN rule. If the phone cannot connect, check the selected address and network isolation before adding a rule. Automatic discovery uses mDNS UDP 5353 on the selected trusted adapter; if blocked, saved/direct addresses remain usable when TCP is reachable. The app does not open that firewall port automatically.
+On a fresh PC, check the adapter and address on the dashboard. When the app finds no matching inbound rule, it offers firewall setup in a popup while the main window is active. Select **Yes** to request administrator approval. Cancelling the administrator prompt leaves setup available for retry. After dismissing the popup, use **Configure → Connections → Set up firewall access**. TapMyPC creates or repairs its own inbound TCP rule for the running executable, selected interface, local IPv4 address, port, profile and local subnet. Recognized existing inbound application or port rules can satisfy the rule check. The app reports matching rules separately from possible Block rules, inbound policy restrictions, disabled firewall and unavailable checks. Approval persists while a matching rule covers the listener. Moving the executable or changing the address, port or network may require setup again; actual reachability depends on Windows policy and the router.
+
+Private and Domain networks are eligible by default. For a Public network you control, use **Configure → Connections**, select the adapter if necessary, then choose **Allow this Public network**. Approval is tied to the Windows network and adapter identifiers and ends when connections stop, the app exits, or the network can no longer be identified. Revoke it in the same section. The Windows firewall rule persists until replaced or removed in Windows Firewall; the app separately enforces session approval.
+
+To investigate a failed scan, open **Connection diagnostics** under Advanced on both devices (also under **Add PC** on Android). Start verbose logging, retry once, then refresh and copy each report. Both apps show the local time when verbose logging will stop. You can stop it early. Local network badges identify the PC’s Ethernet or Wi-Fi adapter when the host reports it. Reports include local network addresses and timestamps. Code, QR contents and credentials are excluded. Windows keeps two bounded log segments in its settings directory and Android uses a bounded app-cache file.
+
+Localhost testing needs no inbound LAN rule. If the phone cannot connect, check the selected address and network isolation before adding a rule. Automatic discovery uses mDNS UDP 5353 on the selected trusted adapter; if blocked, saved/direct addresses remain usable when TCP is reachable. The app does not open that firewall port automatically.
 
 On a trusted home network configured as Private, allow the published executable's TCP port for the Private profile and LocalSubnet only. Run the example below in an elevated PowerShell session.
 
@@ -147,7 +159,7 @@ $remoteExecutable = (Resolve-Path '.\artifacts\publish\TapMyPC\TapMyPC.exe').Pat
 New-NetFirewallRule -DisplayName 'TapMyPC - home network' -Direction Inbound -Action Allow -Program $remoteExecutable -Protocol TCP -LocalPort 45831 -Profile Private -RemoteAddress LocalSubnet
 ```
 
-Scope LocalAddress to the chosen Wi-Fi address as well if desired. Update the rule if the executable location or port changes. Do not open router ports or add a Public-profile rule for this prototype.
+Scope LocalAddress to the chosen Wi-Fi address as well if desired. Update the rule if the executable location or port changes. Use the guided setup for an explicitly approved Public network. Keep router port forwarding disabled.
 
 ## Timers and controls
 
@@ -188,7 +200,7 @@ Startup is off by default. The checkbox writes a per-user Run entry that launche
 
 Host preferences and paired-client hashes live in `%LOCALAPPDATA%\TapMyPC\host.json` and `devices.json`. The same directory contains `identity.json` with the public certificate thumbprint reference. Certificate keys are stored separately in the Windows user certificate/key stores. Do not edit these files while the app is running. Corrupt or inaccessible configuration is reported rather than silently discarded.
 
-The dashboard opens at 680 × 640 with bundled Inter typography, a frameless title bar, and minimize, maximize/restore, and hide-to-tray buttons. Sign-in startup and command notifications are on the main screen. Pair a Phone opens QR/manual setup; Activity opens command history; Configure shows Authorized phones, Remote access, Hardware monitoring, Quick launch shortcuts, Appearance, and the collapsed Advanced Network & Security section, in that order. Only one panel opens at a time; Escape, its close button, or the dimmed backdrop dismisses it. Newly generated QR invitations open the pairing panel automatically. The latest feedback appears on a smaller, wrapping line beneath the network address; pending-action cancellation remains on the main screen.
+The dashboard opens at 680 × 640 with bundled Inter typography, a frameless title bar, and minimize, maximize/restore, and hide-to-tray buttons. Sign-in startup and command notifications are on the main screen. Pair a Phone opens QR/manual setup; Activity opens command history; Configure shows Authorized phones, Connections, Remote Desktop, Quick launch shortcuts, Hardware monitoring, Appearance, and Advanced. Startup and notification preferences remain on the dashboard. Connections groups the adapter, Public network approval, firewall status, Bluetooth readiness and Tailscale access. Advanced opens the dedicated diagnostics window and connection identity details. Only one panel opens at a time; Escape, its close button, or the dimmed backdrop dismisses it. Newly generated QR invitations open the pairing panel automatically. The latest feedback appears on a smaller, wrapping line beneath the network address; pending-action cancellation remains on the main screen.
 
 ### Phone activity and PC notifications
 
@@ -257,3 +269,50 @@ The simulator binds only to `https://127.0.0.1:45832`, prints a one-time pairing
 ## Remaining limitations
 
 These are development builds. IPv6, a desktop installer, presets, a standalone remote touchpad or keyboard, display arrangement, iOS deployment, and Bluetooth peripheral management remain outside the current implementation. Keyboard and pointer input inside the Android Remote Desktop viewer are available in the preview.
+
+Configure groups phone permissions first, followed by collapsed connection setup, Remote Desktop, shortcuts and monitoring. Advanced contains Connection diagnostics and Connection identity. Firewall status identifies setup needed or access available.
+
+
+### Pairing protection in Windows 0.19.5
+
+Initial enrollment opens automatically once per saved settings directory. After expiry or closure, use Show pairing QR locally. Five incorrect QR/manual attempts in a one-minute window close enrollment. Regenerating QR codes and restarting the host preserve the budget. After the window ends, reopening remains a local action. Paired phones remain usable during lockout. Pairing HTTP requests have a separate per-IP allowance from status traffic. See [pairing limits](api.md#pairing-protection-in-windows-0195).
+
+
+### Manual enrollment and connection diagnosis
+
+Open **Pair a Phone → Manual pairing** to copy the PC address, temporary code and certificate fingerprint. The fingerprint also remains in Advanced connection identity settings. A closed or locked invitation clears its temporary code and QR.
+
+**Matching rule found** confirms that a recognized rule matches the listener. Successful authenticated phone traffic is reported separately. Rule checks cannot prove router reachability or fully evaluate third-party security products. A possible blocking rule may affect only some remote addresses, ports or interface types, so review its scope in Windows Firewall.
+
+Enable verbose diagnostics on both clients, retry once, then copy the logs. Compare the UTC timestamp and request ID. PC events include the source address, listener address and HTTP status. Phone events include the destination, elapsed time and failure category. A phone attempt that fails before HTTP reaches the PC has no matching PC event. Phone timeouts alone cannot distinguish firewall, VPN, routing or isolation problems. Logs include addresses and request IDs while excluding credentials, code values and QR secrets.
+
+When Android reports **No route to the PC**, first compare the QR address with the PC's selected adapter. Check whether the phone can reach that interface, whether Wi-Fi isolation is enabled, and whether a VPN changes app routing. Ethernet and Wi-Fi on the same PC can have different reachability.
+
+For a fresh diagnostic attempt, select **Clear logs** on each device before retrying. Windows removes the current and rotated connection logs. Android clears its connection log. Verbose mode keeps its existing expiry. Refresh after the attempt to see new events.
+
+Windows diagnostics opens alongside the main window. Enable verbose logging, clear both device logs, retry the connection, then refresh and copy both reports. Reopening diagnostics focuses the existing window. Hiding TapMyPC to the tray closes the diagnostics window while its logging session continues.
+
+For Android manual pairing, enter the PC IPv4 address, such as 192.168.1.6. HTTPS is automatic and the default port is 45831. Re-pairing retains the saved PC port. Add :port for a custom port, such as 192.168.1.6:49000, or paste the full HTTPS link from the PC. The app uses the chosen port without probing other ports.
+
+
+### Connection recovery verification
+
+Use Automatic on the phone when testing fallback, and enable Tailscale on both devices if it is the intended backup. Confirm the PC's Tailscale address is saved in the phone's Connection settings after pairing or a successful status poll. A Local network only preference deliberately excludes Tailscale and Bluetooth.
+
+With a paired phone connected through Ethernet, enable verbose logging, clear both logs and unplug Ethernet. Check the desktop's new listener and the phone's active-route badge. If Wi-Fi is unreachable, Automatic should try a learned Tailscale route. Reconnect Ethernet and verify a subsequent status recovery returns to LAN. No power or media command should be repeated by recovery. Device measurements remain necessary for sleep/resume, VPN changes and router isolation.
+
+
+### Pairing on a Public network
+
+When pairing is waiting for an identifiable Public network, Pair a Phone shows the selected network and an **Allow this Public network and pair** action. Read the local exposure and approval-lifetime notice, then select it only for a network you control. The existing network-specific session grant is used and the active network is revalidated before approval. Firewall setup remains a separate administrator-approved action. Configure → Connections still offers Public access revocation. Paused connections offer Start connections. Networks that cannot be identified remain waiting with an explanation.
+
+
+A connection error may result from router or guest Wi-Fi settings that prevent devices from communicating. The app presents this as a possible cause alongside addresses, listener readiness, firewall and VPN routing. It does not infer a particular router setting from a timeout. Current compatibility checks establish tested behavior rather than guaranteed connectivity across all networks; physical failover, sleep/resume and additional network-policy cases remain in the verification matrix.
+
+### Live connection logs
+
+Open Windows Configure > Advanced > Connection diagnostics, or Android Settings > Advanced > Connection diagnostics. Both viewers now update every second while open. They pause the display when you scroll into history or select text, so copying and reading are stable. Return to the top and deselect text to resume. Recording continues while the display is paused. Refresh and Copy remain available, and Clear logs retains the active verbose session.
+
+### Firewall evidence correction in Windows 0.19.14
+
+A positive allowance result now requires an applicable rule with the matching desktop executable. The legacy COM view can expose unrelated packaged-app rules with no executable path; such entries cannot establish TapMyPC coverage and no longer suppress its setup prompt. This is deliberately conservative: generic global rules or unsupported forms may provide actual access without being counted as positive app-specific evidence. The status describes recognized rules, while real phone requests establish reachability. Potential Block rules are still reported conservatively.

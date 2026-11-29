@@ -223,3 +223,32 @@ The existing numeric HTTPS origin may use the separately enabled Tailscale IPv4 
 Authenticated status includes optional `networkConnection` with `localAddress`, `tailscaleAddress`, and `wakeOnLan`. Each address is a nullable string. The nullable `wakeOnLan` object contains `mac` (six colon-separated octets), `destination` (IPv4 subnet broadcast), and `port` (9). Windows supplies it for the active local listener’s LAN adapter when a broadcast and valid MAC are available. Values describe currently listening numeric HTTPS endpoints, including the shared configured port. Disabled/unavailable listeners report null. Bluetooth status also includes these network hints. They are location hints only: clients must verify the saved PC identity before sending credentials to an address. Old clients can ignore the additive field; no API route version change is needed.
 
 Listener composition classifies WiFi, Tailscale or Bluetooth presence on the PC. Headers cannot choose the transport. LAN/Tailscale/Bluetooth share pairing, identity and feature handlers. See tailscale.md for the four mobile connection modes and migration rules.
+
+Authenticated status may include `networkConnection.localAdapterKind` (`wifi` or `ethernet`). Use it for the local connection badge only. An absent or unknown value uses the generic local network badge.
+
+
+### Pairing protection in Windows 0.19.5
+
+The PC opens its initial pairing invitation automatically once per settings directory when there are no saved phones. Expiry, lockout, listener refresh, Stop/Start and application restart do not restore automatic enrollment. Use Show pairing QR on the PC to reopen locally. Existing settings without pairing protection metadata get this initial behavior once after upgrading.
+
+Five incorrect QR/manual attempts within one minute share a PC-wide budget across invitations, routes and application restarts. The fifth failure closes enrollment. Local reopening is allowed after the attempt window ends and remains explicit. The first failure starts the minute window. Saved phones and ordinary authenticated commands remain usable during lockout. The PC persists attempt metadata without pairing secrets in pairing-protection.json.
+
+Each HTTPS listener additionally allows ten pairing requests per source IP per minute, shared by QR and manual endpoints. Pairing requests use a separate HTTP allowance from ordinary API traffic. An HTTP limit response is 429 with an error message. A closed pairing window still rejects enrollment with 401. These limits can reduce enrollment disruption but cannot prevent an on-network caller from exhausting an open invitation's attempt budget.
+
+
+### Diagnostic correlation
+
+Pairing and status requests accept an optional X-TapMyPC-Request-Id header containing a 32-character hexadecimal GUID. The response returns the accepted ID or a generated replacement. IDs correlate diagnostics and carry no authorization. The host validates supplied IDs before using them in logs. Older clients work without the header.
+
+
+Successful manual and QR pairing responses in Windows 0.19.9 also include optional networkConnection location hints with the same shape as authenticated status. They reflect currently active listeners. Clients learn them only after verifying the PC certificate and successfully redeeming enrollment. Token and API route formats remain compatible.
+
+### Alternative LAN recovery hints (Windows 0.19.12)
+
+The optional networkConnection.localCandidates field is an array of up to three numeric HTTPS IPv4 endpoints for eligible physical LAN adapters under Automatic selection. These are possible future recovery destinations, unlike localAddress and tailscaleAddress, which describe active listeners. Only the selected adapter hosts the LAN listener. Explicit active manual adapter selection and localhost debugging do not publish alternative candidates. Private/Domain eligibility or the exact Public-network session grant is required; this field neither opens listeners nor grants network access. Pairing responses and authenticated status share this additive field.
+
+Android 0.19.10 validates and stores these hints with the existing protected PC profile. It still verifies the saved TLS identity before sending credentials to any candidate. Old clients ignore the new field; old hosts remain compatible.
+
+### Bluetooth diagnostic correlation (Windows 0.19.13)
+
+The Bluetooth-composed API uses the same safe request-ID callback for status/enrollment as LAN and Tailscale. Desktop diagnostics label these entries Bluetooth with HTTP result and elapsed milliseconds; the forwarded loopback source is not presented as the phone's LAN address. Android 0.19.11 labels tunneled HTTPS attempts Bluetooth and retains the same correlation header. Authentication, routing and command contracts are unchanged. Verbose RFCOMM stream events can precede HTTP and therefore have no API request ID.

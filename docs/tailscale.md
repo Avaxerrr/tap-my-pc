@@ -48,3 +48,7 @@ Old Android profiles retain pins and credentials. A previous combined wifi prefe
 No account login, router forwarding, firewall rule or public listener is created automatically. Tailnet policy and Windows Firewall must allow the phone to reach the PC and TapMyPC port. A LAN rule limited to LocalSubnet or Private profiles may not cover Tailscale. A dedicated rule, when needed, should be scoped to the app, Tailscale interface, local Tailscale IP, port and intended phone/peers.
 
 Tailscale documents its default range in [What are these 100.x addresses?](https://tailscale.com/docs/concepts/tailscale-ip-addresses) and reachability in [Connect to devices](https://tailscale.com/docs/how-to/connect-to-devices).
+
+## Responsive fallback checks (Android 0.19.11)
+
+Automatic keeps polling a working Tailscale or Bluetooth client while one separate status-only probe checks a preferred network route. Probes rotate through the bounded eligible candidate list on the ten-second retry cadence; local probes wait at most four seconds and Tailscale probes eight seconds. A verified candidate is adopted at a safe polling boundary, with the old connection retained while a command is busy. Failed preference checks do not mark the healthy fallback offline. Disconnect/profile replacement closes candidates and discards late results. A verified 401 still requires re-pairing, and commands are not replayed. This changes preferred-route checks while connected; initial connection or recovery after actual transport loss still follows the configured route order and wait budgets.

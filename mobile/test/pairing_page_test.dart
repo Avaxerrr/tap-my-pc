@@ -66,5 +66,31 @@ void main() {
     await tester.tap(find.text('Enter details manually'));
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsWidgets);
+    for (final invalid in [
+      'not-an-ip',
+      '192.168.1.6:80',
+      'http://192.168.1.6:45831',
+    ]) {
+      await tester.enterText(
+        find.widgetWithText(TextField, 'PC name'),
+        'Test PC',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'PC IP address'),
+        invalid,
+      );
+      tester.testTextInput.hide();
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      final action = find.text('Pair manually');
+      await tester.ensureVisible(action);
+      await tester.pumpAndSettle();
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Copy the full HTTPS IPv4 address and port'),
+        findsOneWidget,
+      );
+    }
   });
 }

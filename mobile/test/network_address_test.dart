@@ -3,6 +3,34 @@ import 'package:tapmypc_mobile/connection.dart';
 
 void main() {
   test(
+    'Manual pairing adds HTTPS and default port while preserving explicit ports',
+    () {
+      for (final input in [
+        '192.168.1.6',
+        '192.168.1.6:45831',
+        ' https://192.168.1.6 ',
+        'https://192.168.1.6:45831/',
+      ]) {
+        expect(pairingAddress(input), 'https://192.168.1.6:45831');
+      }
+      expect(pairingAddress('192.168.1.6:49000'), 'https://192.168.1.6:49000');
+      expect(
+        pairingAddress('192.168.1.6', defaultPort: 49000),
+        'https://192.168.1.6:49000',
+      );
+      for (final invalid in [
+        '192.168.1.6:80',
+        'http://192.168.1.6',
+        '192.168.1.6/path',
+        'user@192.168.1.6',
+        '192.168.1.6?secret=x',
+      ]) {
+        expect(() => pairingAddress(invalid), throwsFormatException);
+      }
+    },
+  );
+
+  test(
     'Address changes retain credentials, identity and Bluetooth metadata',
     () {
       final original = PcProfile(

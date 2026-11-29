@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'connection_diagnostics_tile.dart';
 import '../connection.dart';
 import 'about_page.dart';
 import 'app_theme.dart';
@@ -306,6 +307,7 @@ class _RemoteDashboardState extends State<RemoteDashboard> {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
+            const ConnectionDiagnosticsTile(),
             const Divider(),
             ListTile(
               contentPadding: EdgeInsets.zero,
@@ -454,6 +456,12 @@ class _RemoteDashboardState extends State<RemoteDashboard> {
                                   StatusBadge(
                                     text: connectionLabel,
                                     statusIcon: connectionIcon,
+                                    localAdapterKind: switch (widget
+                                        .status?['networkConnection']) {
+                                      {'localAdapterKind': final String kind} =>
+                                        kind,
+                                      _ => null,
+                                    },
                                     transport: connected
                                         ? widget.connectionTransport
                                         : null,

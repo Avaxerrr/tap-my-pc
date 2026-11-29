@@ -105,11 +105,13 @@ class StatusBadge extends StatelessWidget {
   final String text;
   final IconData statusIcon;
   final String? transport;
+  final String? localAdapterKind;
   const StatusBadge({
     super.key,
     required this.text,
     required this.statusIcon,
     this.transport,
+    this.localAdapterKind,
   });
   @override
   Widget build(BuildContext context) {
@@ -121,7 +123,11 @@ class StatusBadge extends StatelessWidget {
         const Color(0xff344f71),
       ),
       'Local network' => (
-        'Wi-Fi',
+        switch (localAdapterKind) {
+          'ethernet' => 'PC · Ethernet',
+          'wifi' => 'PC · Wi-Fi',
+          _ => 'Local network',
+        },
         const Color(0xff182c24),
         const Color(0xff365647),
       ),
@@ -145,7 +151,18 @@ class StatusBadge extends StatelessWidget {
           children: [
             switch (transport) {
               'Bluetooth' => Icon(Icons.bluetooth, size: 13, color: foreground),
-              'Local network' => Icon(Icons.wifi, size: 13, color: foreground),
+              'Local network' when localAdapterKind == 'ethernet' =>
+                Image.asset(
+                  'assets/icons/ethernet.png',
+                  width: 12,
+                  height: 12,
+                  color: foreground,
+                ),
+              'Local network' => Icon(
+                localAdapterKind == 'wifi' ? Icons.wifi : Icons.lan_outlined,
+                size: 13,
+                color: foreground,
+              ),
               'Tailscale' => Image.asset(
                 'assets/icons/tailscale.png',
                 width: 12,

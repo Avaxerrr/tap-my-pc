@@ -45,3 +45,9 @@ The connection uses Classic Bluetooth RFCOMM. Adapter support, driver policies, 
 - [Microsoft RFCOMM APIs](https://learn.microsoft.com/en-us/windows/uwp/devices-sensors/send-or-receive-files-with-rfcomm)
 - [Android secure Bluetooth sockets](https://developer.android.com/develop/connectivity/bluetooth/connect-bluetooth-devices)
 - [WinRT buffering and latency](https://learn.microsoft.com/en-us/windows/apps/develop/performance/optimize-file-access)
+
+## Recovery and diagnostics update (Windows 0.19.13 / Android 0.19.11)
+
+A working Bluetooth status connection continues its regular polling while Automatic checks one preferred network endpoint on a separate client. Checks rotate across the bounded candidate list on the ten-second retry cadence, with a four-second local or eight-second Tailscale request limit. A successful candidate is held until the next safe polling boundary; commands in progress retain their current client. Replaced profiles, disconnect and disposal close outstanding candidates, and late results are discarded. Authentication rejection stops recovery rather than bypassing revocation through Bluetooth. Commands are never replayed.
+
+The PC's Bluetooth API now records safe status/enrollment request IDs, HTTP results and elapsed times using the same diagnostics facility as network listeners. Verbose logs also record RFCOMM stream acceptance/closure and listener-state changes. Android labels the tunneled HTTPS diagnostic requests Bluetooth, with the same request ID visible on the PC. No tokens, codes, payloads or raw Bluetooth traffic are logged. A failure before HTTP may have a stream event but no matching API request.

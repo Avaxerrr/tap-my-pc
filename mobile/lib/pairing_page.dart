@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'ui/connection_diagnostics_tile.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'connection.dart';
+import 'connection_diagnostics.dart';
 import 'phone_identity.dart';
 import 'pairing_invitation.dart';
 import 'ui/app_theme.dart';
@@ -54,7 +56,12 @@ class _PairPageState extends State<PairPage> {
       } else {
         final draft = PcProfile(
           name.text.trim(),
-          address.text.trim(),
+          pairingAddress(
+            address.text,
+            defaultPort: widget.recovering == null
+                ? 45831
+                : Uri.parse(widget.recovering!.address).port,
+          ),
           normalizePin(pin.text),
           '',
         );
@@ -70,12 +77,20 @@ class _PairPageState extends State<PairPage> {
             'code': code.text.trim(),
           },
         );
-        profile = client.verifiedProfile.withToken(result['token']);
+        profile = client.verifiedProfile
+            .withToken(result['token'])
+            .withNetworkHints(result['networkConnection']);
       }
       if (!mounted) return;
       Navigator.pop(context, profile);
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (!qr && client == null) {
+        ConnectionDiagnostics.record(
+          'Manual pairing',
+          'Input validation failed. Check the PC IP address, fingerprint and PC name.',
+        );
+      }
+      if (mounted) setState(() => error = connectionFailure(e));
     } finally {
       client?.close();
       if (mounted) setState(() => busy = false);
@@ -168,12 +183,12 @@ class _PairPageState extends State<PairPage> {
                     const Padding(
                       padding: EdgeInsets.only(bottom: 16),
                       child: Text(
-                        'Copy the address and SHA-256 fingerprint from the PC’s Advanced settings, then generate a pairing code.',
+                        'Copy the address and SHA-256 fingerprint from Manual pairing on the PC, then generate a pairing code.',
                       ),
                     ),
                     for (final field in [
                       (name, 'PC name'),
-                      (address, 'HTTPS address'),
+                      (address, 'PC IP address'),
                       (pin, 'SHA-256 fingerprint'),
                       (code, 'Pairing code'),
                     ])
@@ -183,7 +198,16 @@ class _PairPageState extends State<PairPage> {
                           controller: field.$1,
                           enabled: !busy,
                           autocorrect: false,
-                          decoration: InputDecoration(labelText: field.$2),
+                          decoration: InputDecoration(
+                            labelText: field.$2,
+                            hintText: field.$1 == address
+                                ? '192.168.1.6'
+                                : null,
+                            helperText: field.$1 == address
+                                ? 'HTTPS is automatic. Port ${widget.recovering == null ? 45831 : Uri.parse(widget.recovering!.address).port} is used unless you add :port. You can also paste the PC link.'
+                                : null,
+                            helperMaxLines: 2,
+                          ),
                         ),
                       ),
                     if (error.isNotEmpty) pairingError(context),
@@ -194,6 +218,7 @@ class _PairPageState extends State<PairPage> {
                   ],
                 ),
               ],
+              const ConnectionDiagnosticsTile(),
             ],
           ),
         ),

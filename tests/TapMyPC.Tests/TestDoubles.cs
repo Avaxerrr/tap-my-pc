@@ -32,6 +32,9 @@ internal sealed class FakeDevice : IDeviceController
 internal sealed class MemoryStore : IDeviceStore
 {
     public IReadOnlyList<PairedDevice> Devices { get; private set; } = [];
+    private PairingProtection protection = new();
+    public PairingProtection LoadPairingProtection() => protection;
+    public void SavePairingProtection(PairingProtection value) => protection = value;
     public IReadOnlyList<PairedDevice> Load() => Devices;
     public void Save(IReadOnlyList<PairedDevice> devices) => Devices = devices.ToArray();
 }

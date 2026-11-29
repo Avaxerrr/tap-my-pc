@@ -393,9 +393,19 @@
                      HorizontalAlignment="Center"
                      Margin="0,0,0,18" />
 
+          <Border Background="{DynamicResource SurfaceSubtle}" BorderBrush="{DynamicResource AccentBorder}" BorderThickness="1"
+                  CornerRadius="8" Padding="14" Margin="0,0,0,14"
+                  Visibility="{Binding PairingNeedsPublicApproval, Converter={StaticResource BoolVisibility}}">
+            <StackPanel>
+              <TextBlock Text="Public network approval" FontWeight="SemiBold"/>
+              <TextBlock Text="{Binding PairingPublicNetwork}" Foreground="{DynamicResource TextSecondary}" Margin="0,6,0,8"/>
+              <TextBlock Text="Other devices on this network can reach TapMyPC and try to pair. Commands still require successful pairing. Only approve a network you control." FontSize="12"/>
+              <TextBlock Text="Approval ends when connections stop, the app exits, or the network changes. Windows Firewall may separately ask for approval; any firewall rule it creates can persist." Foreground="{DynamicResource TextSecondary}" FontSize="11.5" Margin="0,8,0,0"/>
+            </StackPanel>
+          </Border>
           <Button Content="{Binding PairingButtonText}"
-                  Command="{Binding OpenPairing}"
-                  IsEnabled="{Binding IsHosting}"
+                  Command="{Binding PairingAction}"
+                  IsEnabled="{Binding CanPairingAction}"
                   Style="{StaticResource PrimaryButton}"
                   HorizontalAlignment="Stretch"
                   Margin="0,0,0,22" />
@@ -403,10 +413,11 @@
           <TextBlock Text="{Binding Message}" Foreground="{DynamicResource AccentText}" FontSize="12"
             Margin="0,0,0,16" />
           <!-- Manual Code Fallback Hidden Inside Expander -->
-          <Expander Header="Manual browser link &amp; code" Foreground="{DynamicResource TextSecondary}"
+          <Expander Header="Manual pairing" Foreground="{DynamicResource TextSecondary}"
             FontSize="12.5">
             <Border Style="{StaticResource GroupedCard}" Padding="16" Margin="0,10,0,0">
               <StackPanel>
+                <TextBlock Text="Enter these details in the phone app. Compare the certificate fingerprint with this PC before pairing." FontSize="11.5" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,12"/>
                 <TextBlock Text="PAIRING CODE" Style="{StaticResource SectionLabel}" Margin="0,0,0,4" />
                 <TextBlock Text="{Binding PairingCode}"
                            FontSize="24"
@@ -415,7 +426,8 @@
                            Foreground="{DynamicResource AccentText}"
                            Margin="0,0,0,14" />
 
-                <TextBlock Text="LOCAL REMOTE URL" Style="{StaticResource SectionLabel}" Margin="0,0,0,6" />
+                <Button Content="Copy code" Command="{Binding CopyPairingCode}" Visibility="{Binding HasPairingQr, Converter={StaticResource BoolVisibility}}" HorizontalAlignment="Left" Margin="0,0,0,12"/>
+                <TextBlock Text="PC ADDRESS" Style="{StaticResource SectionLabel}" Margin="0,0,0,6" />
                 <Grid>
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -425,6 +437,9 @@
                   <Button Grid.Column="1" Content="Copy" Command="{Binding CopyUrl}"
                     IsEnabled="{Binding IsHosting}" Margin="8,0,0,0" />
                 </Grid>
+                <TextBlock Text="CERTIFICATE FINGERPRINT (SHA-256)" Style="{StaticResource SectionLabel}" Margin="0,14,0,6"/>
+                <TextBox Text="{Binding Fingerprint, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="11" AutomationProperties.Name="Manual pairing certificate fingerprint"/>
+                <Button Content="Copy fingerprint" Command="{Binding CopyFingerprint}" HorizontalAlignment="Left" Margin="0,8,0,0" IsEnabled="{Binding IsHosting}"/>
               </StackPanel>
             </Border>
           </Expander>
@@ -558,7 +573,9 @@
           <TextBlock Text="{Binding Message}" Foreground="{DynamicResource AccentText}" FontSize="12"
             Margin="0,0,0,16" />
           <!-- Paired Devices -->
-          <TextBlock Text="AUTHORIZED PHONES" Style="{StaticResource SectionLabel}" />
+          <Expander Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12">
+            <Expander.Header><StackPanel Orientation="Horizontal"><Rectangle Width="16" Height="16" Fill="{DynamicResource TextPrimary}" Margin="0,0,10,0"><Rectangle.OpacityMask><ImageBrush ImageSource="Assets/Icons/authorized-phones.png"/></Rectangle.OpacityMask></Rectangle><TextBlock Text="Authorized phones" FontWeight="SemiBold"/></StackPanel></Expander.Header>
+            <StackPanel Margin="0,8,0,0">
           <Border Style="{StaticResource GroupedCard}" Padding="16" Margin="0,0,0,22">
             <StackPanel>
               <ListBox ItemsSource="{Binding Devices}"
@@ -585,7 +602,82 @@
             </StackPanel>
           </Border>
 
-          <TextBlock Text="REMOTE DESKTOP" Style="{StaticResource SectionLabel}" />
+            </StackPanel>
+          </Expander>
+          <Expander Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12">
+            <Expander.Header><StackPanel Orientation="Horizontal"><Rectangle Width="16" Height="16" Fill="{DynamicResource TextPrimary}" Margin="0,0,10,0"><Rectangle.OpacityMask><ImageBrush ImageSource="Assets/Icons/connections.png"/></Rectangle.OpacityMask></Rectangle><TextBlock Text="Connections" FontWeight="SemiBold"/></StackPanel></Expander.Header>
+            <StackPanel Margin="0,8,0,0">
+          <Border Style="{StaticResource GroupedCard}" Padding="16" Margin="0,0,0,12">
+            <StackPanel>
+              <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE774;" FontFamily="Segoe MDL2 Assets" Margin="0,0,10,0"/><TextBlock Text="Local network" FontSize="14" FontWeight="SemiBold"/></StackPanel>
+              <TextBlock Text="{Binding NetworkSummary}" Margin="0,6,0,12" Foreground="{DynamicResource TextSecondary}"/>
+              <Expander Header="Adapter and port" Foreground="{DynamicResource TextPrimary}">
+                <StackPanel Margin="0,10,0,0">
+                  <TextBlock Text="Automatic is recommended. Stop connections to change the adapter or port."
+                    FontSize="11.5" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,8"/>
+                <Grid Margin="0,0,0,16">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="72" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <ComboBox AutomationProperties.Name="Network adapter" ToolTip="{Binding SelectedItem.Label, RelativeSource={RelativeSource Self}}" ItemsSource="{Binding NetworkChoices}"
+                            DisplayMemberPath="Label"
+                            SelectedValuePath="Address"
+                            SelectedValue="{Binding Address}"
+                            IsEnabled="{Binding CanEditConnection}"
+                            Padding="8" />
+                  <TextBox Grid.Column="1" Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}"
+                    IsEnabled="{Binding CanEditConnection}" Margin="8,0,0,0" ToolTip="Port"
+                    AutomationProperties.Name="Port" />
+                  <Button Grid.Column="2" Content="Refresh" Command="{Binding RefreshNetwork}"
+                    IsEnabled="{Binding CanEditConnection}" Margin="8,0,0,0" Padding="10,8" />
+                </Grid>
+
+                </StackPanel>
+              </Expander>
+                <StackPanel Visibility="{Binding ShowPublicOption, Converter={StaticResource BoolVisibility}}">
+                  <TextBlock Text="Allow nearby devices to reach pairing on this Public network for this session. Only approve networks you control." TextWrapping="Wrap"/>
+                  <Button Content="{Binding PublicAction}" Command="{Binding TogglePublic}" HorizontalAlignment="Left" Margin="0,6,0,12"/>
+                </StackPanel>
+
+              <Border BorderBrush="{DynamicResource BorderHairline}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,12,0,0">
+                <StackPanel>
+                  <TextBlock Text="{Binding FirewallStatus}" FontWeight="SemiBold"/>
+                  <TextBlock Text="{Binding FirewallSummary}" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,8"/>
+                  <Button Content="Set up firewall access…" Click="Firewall_Click" HorizontalAlignment="Left"
+                    Visibility="{Binding CanConfigureFirewall, Converter={StaticResource BoolVisibility}}"/>
+                </StackPanel>
+              </Border>
+              <TextBlock Text="{Binding BluetoothConnectionSummary}" Foreground="{DynamicResource TextSecondary}" Margin="0,12,0,0"/>
+            </StackPanel>
+          </Border>
+
+          <Border Style="{StaticResource GroupedCard}" Padding="16" Margin="0,0,0,22">
+            <StackPanel>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <TextBlock Text="Allow access through Tailscale" FontSize="12.5" VerticalAlignment="Center"
+                  Margin="0,0,12,0" />
+                <CheckBox Grid.Column="1" Style="{StaticResource AppleToggleSwitch}"
+                          IsChecked="{Binding TailscaleEnabled, Mode=OneWay}"
+                          Command="{Binding ToggleTailscale}" IsEnabled="{Binding CanResetIdentity}"
+                          AutomationProperties.Name="Allow access through Tailscale" />
+              </Grid>
+              <TextBlock Text="Connect Tailscale on both devices for access away from home."
+                         FontSize="11.5" Foreground="{DynamicResource TextSecondary}" Margin="0,10,0,8" />
+              <TextBlock Text="{Binding TailscaleConnectionSummary}" FontSize="11.5"
+                Foreground="{DynamicResource AccentText}" />
+              <TextBox Text="{Binding TailscaleUrl, Mode=OneWay}" IsReadOnly="True" FontSize="11.5"
+                       AutomationProperties.Name="Tailscale address" Margin="0,8,0,0" Visibility="{Binding HasTailscaleAddress, Converter={StaticResource BoolVisibility}}" />
+            </StackPanel>
+          </Border>
+
+            </StackPanel>
+          </Expander>
+          <Expander Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12">
+            <Expander.Header><StackPanel Orientation="Horizontal"><Rectangle Width="16" Height="16" Fill="{DynamicResource TextPrimary}" Margin="0,0,10,0"><Rectangle.OpacityMask><ImageBrush ImageSource="Assets/Icons/remote-desktop.png"/></Rectangle.OpacityMask></Rectangle><TextBlock Text="Remote Desktop" FontWeight="SemiBold"/></StackPanel></Expander.Header>
+            <StackPanel Margin="0,8,0,0">
           <Border Style="{StaticResource GroupedCard}" Padding="16" Margin="0,0,0,22"
             DataContext="{Binding RemoteDesktop}" x:Name="RemoteDesktopSettingsCard">
             <StackPanel>
@@ -643,56 +735,11 @@
             </StackPanel>
           </Border>
 
-          <TextBlock Text="REMOTE ACCESS" Style="{StaticResource SectionLabel}" />
-          <Border Style="{StaticResource GroupedCard}" Padding="16" Margin="0,0,0,22">
-            <StackPanel>
-              <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                <TextBlock Text="Allow access through Tailscale" FontSize="12.5" VerticalAlignment="Center"
-                  Margin="0,0,12,0" />
-                <CheckBox Grid.Column="1" Style="{StaticResource AppleToggleSwitch}"
-                          IsChecked="{Binding TailscaleEnabled, Mode=OneWay}"
-                          Command="{Binding ToggleTailscale}" IsEnabled="{Binding CanResetIdentity}"
-                          AutomationProperties.Name="Allow access through Tailscale" />
-              </Grid>
-              <TextBlock Text="Local network access stays available. Install and connect Tailscale on both devices. Your phone learns this address after connecting."
-                         FontSize="11.5" Foreground="{DynamicResource TextSecondary}" Margin="0,10,0,8" />
-              <TextBlock Text="{Binding TailscaleConnectionSummary}" FontSize="11.5"
-                Foreground="{DynamicResource AccentText}" />
-              <TextBox Text="{Binding TailscaleUrl, Mode=OneWay}" IsReadOnly="True" FontSize="11.5"
-                       AutomationProperties.Name="Tailscale address" Margin="0,8,0,0" Visibility="{Binding HasTailscaleAddress, Converter={StaticResource BoolVisibility}}" />
             </StackPanel>
-          </Border>
-
-          <TextBlock Text="HARDWARE MONITORING" Style="{StaticResource SectionLabel}" />
-          <Border Style="{StaticResource GroupedCard}" Padding="16" Margin="0,0,0,22">
-            <StackPanel>
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
-                  <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="PC Stats Tray" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,12,0" />
-                <TextBlock Grid.Column="1" Text="{Binding MonitoringStatus}" FontSize="12"
-                           Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" />
-              </Grid>
-              <TextBlock Text="{Binding MonitoringDetails}" FontSize="11.5"
-                         Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" Margin="0,8,0,0">
-                <TextBlock.Style>
-                  <Style TargetType="TextBlock">
-                    <Style.Triggers>
-                      <Trigger Property="Text" Value="">
-                        <Setter Property="Visibility" Value="Collapsed" />
-                      </Trigger>
-                    </Style.Triggers>
-                  </Style>
-                </TextBlock.Style>
-              </TextBlock>
-            </StackPanel>
-          </Border>
-
-          <!-- App & Website Shortcuts -->
-          <TextBlock Text="QUICK LAUNCH SHORTCUTS" Style="{StaticResource SectionLabel}" />
+          </Expander>
+          <Expander Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12">
+            <Expander.Header><StackPanel Orientation="Horizontal"><Rectangle Width="16" Height="16" Fill="{DynamicResource TextPrimary}" Margin="0,0,10,0"><Rectangle.OpacityMask><ImageBrush ImageSource="Assets/Icons/quick-launch-shortcuts.png"/></Rectangle.OpacityMask></Rectangle><TextBlock Text="Quick launch shortcuts" FontWeight="SemiBold"/></StackPanel></Expander.Header>
+            <StackPanel Margin="0,8,0,0">
           <Border Style="{StaticResource GroupedCard}" Padding="16" Margin="0,0,0,22"
             DataContext="{Binding ShortcutSettings}">
             <StackPanel>
@@ -747,6 +794,40 @@
             </StackPanel>
           </Border>
 
+            </StackPanel>
+          </Expander>
+          <Expander Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12">
+            <Expander.Header><StackPanel Orientation="Horizontal"><Rectangle Width="16" Height="16" Fill="{DynamicResource TextPrimary}" Margin="0,0,10,0"><Rectangle.OpacityMask><ImageBrush ImageSource="Assets/Icons/hardware-monitoring.png"/></Rectangle.OpacityMask></Rectangle><TextBlock Text="Hardware monitoring" FontWeight="SemiBold"/></StackPanel></Expander.Header>
+            <StackPanel Margin="0,8,0,0">
+          <Border Style="{StaticResource GroupedCard}" Padding="16" Margin="0,0,0,22">
+            <StackPanel>
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="PC Stats Tray" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,12,0" />
+                <TextBlock Grid.Column="1" Text="{Binding MonitoringStatus}" FontSize="12"
+                           Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" />
+              </Grid>
+              <TextBlock Text="{Binding MonitoringDetails}" FontSize="11.5"
+                         Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" Margin="0,8,0,0">
+                <TextBlock.Style>
+                  <Style TargetType="TextBlock">
+                    <Style.Triggers>
+                      <Trigger Property="Text" Value="">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                      </Trigger>
+                    </Style.Triggers>
+                  </Style>
+                </TextBlock.Style>
+              </TextBlock>
+            </StackPanel>
+          </Border>
+
+          <!-- App & Website Shortcuts -->
+            </StackPanel>
+          </Expander>
           <StackPanel DataContext="{Binding Appearance}" Margin="0,0,0,22">
             <TextBlock Text="APPEARANCE" Style="{StaticResource SectionLabel}"/>
             <Border Style="{StaticResource GroupedCard}" Padding="16">
@@ -773,32 +854,12 @@
               </StackPanel>
             </Border>
           </StackPanel>
-          <!-- Advanced network and security -->
-          <Expander Header="Advanced Network &amp; Security" Foreground="{DynamicResource TextSecondary}"
-            FontSize="12.5">
-            <Border Style="{StaticResource GroupedCard}" Padding="16" Margin="0,10,0,0">
+          <Expander Header="Advanced" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12">
+            <Border Style="{StaticResource GroupedCard}" Padding="16" Margin="0,8,0,0">
               <StackPanel>
-                <TextBlock Text="Local network adapter and shared TapMyPC port. Keep Automatic for normal use. Tailscale is enabled separately above; stop connections before changing these advanced settings."
-                  Foreground="{DynamicResource TextMuted}" FontSize="11.5" Margin="0,0,0,12" />
-                <Grid Margin="0,0,0,16">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="72" />
-                    <ColumnDefinition Width="Auto" />
-                  </Grid.ColumnDefinitions>
-                  <ComboBox AutomationProperties.Name="Network adapter" ToolTip="{Binding SelectedItem.Label, RelativeSource={RelativeSource Self}}" ItemsSource="{Binding NetworkChoices}"
-                            DisplayMemberPath="Label"
-                            SelectedValuePath="Address"
-                            SelectedValue="{Binding Address}"
-                            IsEnabled="{Binding CanEditConnection}"
-                            Padding="8" />
-                  <TextBox Grid.Column="1" Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}"
-                    IsEnabled="{Binding CanEditConnection}" Margin="8,0,0,0" ToolTip="Port"
-                    AutomationProperties.Name="Port" />
-                  <Button Grid.Column="2" Content="Refresh" Command="{Binding RefreshNetwork}"
-                    IsEnabled="{Binding CanEditConnection}" Margin="8,0,0,0" Padding="10,8" />
-                </Grid>
-
+                <Button Content="Connection diagnostics…" Click="OpenDiagnostics_Click" HorizontalAlignment="Left" Margin="0,0,0,12"/>
+                <Expander Header="Connection identity" Foreground="{DynamicResource TextPrimary}">
+                  <StackPanel Margin="0,12,0,0">
                 <TextBlock Text="CERTIFICATE FINGERPRINT (SHA-256)" Style="{StaticResource SectionLabel}"
                   Margin="0,0,0,6" />
                 <TextBox Text="{Binding Fingerprint, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap"
@@ -822,6 +883,8 @@
                       Margin="0,0,0,8" />
                   </WrapPanel>
                 </StackPanel>
+                  </StackPanel>
+                </Expander>
               </StackPanel>
             </Border>
           </Expander>
@@ -835,7 +898,7 @@
             </DockPanel>
           </Button>
 
-          <TextBlock Text="No firewall or system certificate-trust settings are modified automatically."
+          <TextBlock Text="Firewall setup requires your approval."
                      Foreground="{DynamicResource TextMuted}"
                      FontSize="11"
                      Margin="4,18,0,0" />

@@ -16,7 +16,9 @@ public sealed class ConnectionAdvertisement : IDisposable
         discovery = new ServiceDiscovery(mdns);
         try
         {
-            var service = new ServiceProfile("TapMyPC-" + fingerprint[..12], "_tapmypc._tcp", (ushort)port, new[] { address });
+            // Endpoint-specific names avoid retaining an old Android SRV/A cache entry after a rebind.
+            var suffix = address.ToString().Replace('.', '-');
+            var service = new ServiceProfile($"TapMyPC-{fingerprint[..12]}-{suffix}-{port}", "_tapmypc._tcp", (ushort)port, new[] { address });
             service.AddProperty("v", "1");
             service.AddProperty("fp", fingerprint);
             if (keyFingerprint is not null) service.AddProperty("pk", keyFingerprint);

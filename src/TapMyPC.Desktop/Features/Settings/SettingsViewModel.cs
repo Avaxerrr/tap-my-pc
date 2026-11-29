@@ -38,6 +38,51 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private bool connectionsEnabled;
     private bool shuttingDown;
     private int networkCheck;
+    private readonly ConnectionDiagnostics diagnostics;
+    private LanFirewall? firewall;
+    private DateTimeOffset firewallChecked;
+    internal LanFirewall? FirewallTarget => firewall;
+    internal bool FirewallRuleMissing { get; private set; }
+    public string LocalBadge => listenerHost.LanAdapter?.AdapterKind switch
+        { "ethernet" => "PC · Ethernet", "wifi" => "PC · Wi-Fi", _ => "Local network" };
+    public bool VerboseActive => diagnostics.VerboseUntil > DateTimeOffset.UtcNow;
+    public string VerboseStatus => VerboseActive ? $"Active until {diagnostics.VerboseUntil.ToLocalTime():t}" : "Capture connection attempts for 15 minutes";
+    public string VerboseAction => VerboseActive ? "Stop verbose logging" : "Start verbose logging";
+    public string DiagnosticsPreview { get; private set; } = "";
+    public string DiagnosticsFeedback { get; private set; } = "";
+    private void NotifyVerbose()
+    {
+        Notify(nameof(VerboseActive)); Notify(nameof(VerboseAction)); Notify(nameof(VerboseStatus));
+    }
+    private LanFirewall.Coverage firewallCoverage = LanFirewall.Coverage.Unknown;
+    private NetworkAddress? publicCandidate => NetworkChoices.FirstOrDefault(a => a.Address == Address && a.Profile == "Public" && a.NetworkKey is not null)
+        ?? (Address == AddressSelection.Automatic && NetworkChoices.Count(a => a.Profile == "Public" && a.NetworkKey is not null) == 1 &&
+            !NetworkChoices.Any(a => a.Profile is "Private" or "Domain")
+            ? NetworkChoices.First(a => a.Profile == "Public") : null);
+    public bool ShowPublicOption => publicCandidate is not null || listenerHost.PublicGrant is not null;
+    public string PublicAction => listenerHost.PublicGrant is not null ? "Revoke Public network access" :
+        $"Allow this Public network · {publicCandidate?.Name} {publicCandidate?.Address}";
+    public string FirewallStatus => firewall is null ? "ⓘ Firewall · Listener stopped" : firewallCoverage switch
+    {
+        LanFirewall.Coverage.Allowed => "✓ Firewall · Matching rule found",
+        LanFirewall.Coverage.Missing => "⚠ Firewall · Setup may be needed",
+        LanFirewall.Coverage.FirewallOff => "⚠ Firewall · Disabled",
+        LanFirewall.Coverage.Blocked => "⚠ Firewall · Possible blocking rule",
+        LanFirewall.Coverage.PolicyRestricted => "⚠ Firewall · Policy restriction",
+        _ => "ⓘ Firewall · Check unavailable"
+    };
+    public string FirewallSummary { get; private set; } = "";
+    public bool CanConfigureFirewall => firewall is not null && firewallCoverage == LanFirewall.Coverage.Missing;
+    public string DiagnosticConnectionSummary => NetworkSummary + Environment.NewLine + FirewallStatus +
+        Environment.NewLine + FirewallSummary + Environment.NewLine + ConnectionHint;
+    public string DiagnosticsReport { get; private set; } = "";
+    public AsyncCommand ConfigureFirewall { get; }
+    public AsyncCommand TogglePublic { get; }
+    public RelayCommand EnableVerbose { get; }
+    public RelayCommand CopyDiagnostics { get; }
+    public RelayCommand ReadDiagnostics { get; }
+    public RelayCommand ClearDiagnostics { get; }
+
     private string address;
     private string port;
     private string message = "Your network address is selected automatically. Start connections, then select Pair a Phone to scan a pairing QR.";
@@ -76,9 +121,10 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         Appearance = new AppearanceViewModel(settings);
         this.pairing = pairing;
         this.scheduler = scheduler;
+        diagnostics = new(settings.DirectoryPath);
         listenerHost = new(
             settings, pairing, scheduler, device, bluetooth, outputs, shortcuts, monitors,
-            monitoring, this.readNetworkAddresses, () => Port, enableBluetoothTransport);
+            monitoring, this.readNetworkAddresses, () => Port, enableBluetoothTransport, diagnostics);
         var saved = settings.ReadHost();
         address = saved.Address;
         tailscaleEnabled = saved.TailscaleEnabled;
@@ -86,9 +132,52 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         showNotifications = saved.ShowNotifications;
         connectionsEnabled = saved.ConnectionsEnabled;
         startupEnabled = StartupRegistration.Enabled;
+        ConfigureFirewall = new AsyncCommand(ConfigureFirewallAsync);
+        TogglePublic = new AsyncCommand(TogglePublicAsync);
+        EnableVerbose = new RelayCommand(() =>
+        {
+            diagnostics.ToggleVerbose();
+            NotifyVerbose();
+            LoadDiagnostics();
+        });
+        ReadDiagnostics = new RelayCommand(LoadDiagnostics);
+        ClearDiagnostics = new RelayCommand(() =>
+        {
+            try
+            {
+                diagnostics.Clear();
+                LoadDiagnostics();
+                DiagnosticsFeedback = "Logs cleared. New connection events will appear here.";
+            }
+            catch (Exception) { DiagnosticsFeedback = "Could not clear all logs. Refresh to check remaining events."; }
+            Notify(nameof(DiagnosticsFeedback));
+        });
+        CopyDiagnostics = new RelayCommand(() =>
+        {
+            LoadDiagnostics();
+            try { Clipboard.SetText(DiagnosticConnectionSummary + Environment.NewLine + DiagnosticsReport); DiagnosticsFeedback = "Diagnostics copied."; }
+            catch (Exception ex) { DiagnosticsFeedback = ex.Message; }
+            Notify(nameof(DiagnosticsFeedback));
+        });
         ToggleHost = new AsyncCommand(ToggleHostAsync);
         ToggleTailscale = new AsyncCommand(ToggleTailscaleAsync);
         OpenPairing = new RelayCommand(OpenPairingSession);
+        PairingAction = new AsyncCommand(async () =>
+        {
+            if (!CanPairingAction) return;
+            if (!connectionsEnabled)
+            {
+                await ToggleHostAsync();
+                return;
+            }
+            if (PairingNeedsPublicApproval)
+            {
+                await TogglePublicAsync();
+                if (listenerHost.HasNetworkListener && !HasPairingQr) OpenPairingSession();
+                return;
+            }
+            OpenPairingSession();
+        });
         CopyUrl = new RelayCommand(() =>
         {
             try
@@ -98,6 +187,12 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
                 Message = "Phone link copied. Open it on a device connected to the selected network or tailnet.";
             }
             catch (Exception ex) { Message = ex.Message; }
+        });
+        CopyFingerprint = new RelayCommand(() => CopyPairingText(fingerprint, "Certificate fingerprint copied."));
+        CopyPairingCode = new RelayCommand(() =>
+        {
+            if (!pairing.IsPairingOpen) { Message = "Open a new pairing window on this PC."; return; }
+            CopyPairingText(pairingCode, "Pairing code copied.");
         });
         ExportCertificate = new RelayCommand(ExportPublicCertificate);
         RequestIdentityReset = new RelayCommand(() => { identityResetRequested = true; Notify(nameof(IdentityResetRequested)); });
@@ -199,7 +294,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public string DeviceName { get => deviceName; set { deviceName = value; Notify(); } }
     public RelayCommand RenameDevice { get; }
     public RemoteDesktopViewModel RemoteDesktop { get; } = new();
-    public string Address { get => address; set { address = value; Notify(); } }
+    public string Address { get => address; set { address = value; Notify(); Notify(nameof(ShowPublicOption)); Notify(nameof(PublicAction)); } }
     public string Port { get => port; set { port = value; Notify(); } }
     public string Message { get => message; private set { message = value; Notify(); } }
     public BitmapSource? PairingQrImage => pairingQrImage;
@@ -217,15 +312,25 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         return parts.Length == 2 ? $"v{parts[0]} (build {parts[1]})" : $"v{parts[0]}";
     }
 
-    public string PairingButtonText => HasPairingQr ? "Refresh pairing QR" : pairing.Clients.Count > 0 ? "Add another phone" : "Show pairing QR";
-    public string PairingHint => !IsHosting
-        ? "Connections are stopped. Start connections to pair or reconnect a phone."
-        : !listenerHost.HasNetworkListener ? "Paired phones can use Bluetooth. Connect to a trusted Wi-Fi network for first-time pairing."
+    public bool PairingNeedsPublicApproval => connectionsEnabled && !listenerHost.HasNetworkListener &&
+        publicCandidate is not null && listenerHost.PublicGrant != publicCandidate.NetworkKey;
+    public string PairingPublicNetwork => $"{publicCandidate?.Name} · {publicCandidate?.Address} · Public";
+    public bool CanPairingAction => !isChangingHost &&
+        (!connectionsEnabled || listenerHost.HasNetworkListener || PairingNeedsPublicApproval);
+    public AsyncCommand PairingAction { get; }
+    public string PairingButtonText => !connectionsEnabled ? "Start connections" :
+        PairingNeedsPublicApproval ? "Allow this Public network and pair" : HasPairingQr ? "Refresh pairing QR" : pairing.Clients.Count > 0 ? "Add another phone" : "Show pairing QR";
+    public string PairingHint => !connectionsEnabled
+        ? "Start connections to pair or reconnect a phone."
+        : PairingNeedsPublicApproval
+            ? "Windows marks this network Public. Allow access below to pair on this network."
+        : !listenerHost.HasNetworkListener
+            ? "Waiting for an approved network. Check Connections for the selected adapter. Saved phones may use Bluetooth."
         : HasPairingQr
             ? "On Android: Add PC → Scan PC QR. The QR hides automatically after successful pairing."
-            : pairing.Clients.Count > 0
-                ? "Your paired phones reconnect automatically. Use Add another phone only for a new device."
-                : "Your pairing QR appears here. If it expired, select Show pairing QR to generate another.";
+        : pairing.Clients.Count > 0
+            ? "Your paired phones reconnect automatically. Use Add another phone only for a new device."
+            : "Select Show pairing QR to open a temporary pairing window.";
     public string PairingCode => pairingCode;
     public string PairingExpiry => pairingExpiry;
     public string Fingerprint => fingerprint;
@@ -249,7 +354,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             {
                 RemoteTransport.Bluetooth => "Bluetooth",
                 RemoteTransport.Tailscale => "Tailscale",
-                _ => "Wi-Fi"
+                _ => "Local network"
             };
             return $"{client.Name} · {transport}";
         }));
@@ -294,10 +399,108 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public AsyncCommand ToggleHost { get; }
     public RelayCommand OpenPairing { get; }
     public RelayCommand CopyUrl { get; }
+    public RelayCommand CopyFingerprint { get; }
+    public RelayCommand CopyPairingCode { get; }
+    private void CopyPairingText(string value, string feedback)
+    {
+        if (!listenerHost.HasCertificate) { Message = "Start connections first."; return; }
+        try { Clipboard.SetText(value); Message = feedback; }
+        catch (Exception ex) { Message = ex.Message; }
+    }
     public RelayCommand ExportCertificate { get; }
     public RelayCommand RevokeDevice { get; }
     public RelayCommand CancelTimer { get; }
     public RelayCommand RefreshNetwork { get; }
+
+    public void RefreshDiagnosticsLive() => LoadDiagnostics(preserveFeedback: true);
+
+    private void LoadDiagnostics() => LoadDiagnostics(preserveFeedback: false);
+
+    private void LoadDiagnostics(bool preserveFeedback)
+    {
+        Notify(nameof(DiagnosticConnectionSummary));
+        string report;
+        try { report = diagnostics.Report(); }
+        catch (Exception ex) { report = ex.Message; }
+        if (report.Length == 0) report = "No connection events recorded.";
+        if (report != DiagnosticsReport)
+        {
+            DiagnosticsReport = report;
+            DiagnosticsPreview = string.Join(Environment.NewLine + Environment.NewLine,
+                report.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries).Reverse());
+            Notify(nameof(DiagnosticsPreview)); Notify(nameof(DiagnosticsReport));
+        }
+        if (!preserveFeedback) { DiagnosticsFeedback = ""; Notify(nameof(DiagnosticsFeedback)); }
+    }
+
+    private async Task TogglePublicAsync()
+    {
+        var candidate = publicCandidate;
+        var revoking = listenerHost.PublicGrant is not null;
+        await hostGate.WaitAsync();
+        try
+        {
+            if (revoking) listenerHost.PublicGrant = null;
+            else if (candidate?.NetworkKey is { } key && readNetworkAddresses().Any(a =>
+                a.Address == candidate.Address && a.Profile == "Public" && a.NetworkKey == key))
+                listenerHost.PublicGrant = key;
+            else { Message = "Network changed. Refresh and select the current Public network."; return; }
+            if (connectionsEnabled) await RefreshConnectionsAsync();
+            else Message = "Network preference updated. Start connections when ready.";
+        }
+        catch (Exception ex) { Message = ex.Message; }
+        finally { hostGate.Release(); NotifyHost(); }
+    }
+
+    private async Task ConfigureFirewallAsync()
+    {
+        var target = firewall;
+        if (target is null) return;
+        await hostGate.WaitAsync();
+        try
+        {
+            if (firewall != target || !readNetworkAddresses().Any(a => a.Address == target.Address &&
+                a.Eligible(listenerHost.PublicGrant) && LanFirewall.For(a, target.Port) == target))
+                throw new InvalidOperationException("The network changed. Check the current listener before trying again.");
+            if (await Task.Run(target.Check) == LanFirewall.Coverage.Missing)
+                await target.InstallAsync();
+            await UpdateFirewallAsync(target.Port, force: true);
+            diagnostics.Record(FirewallSummary);
+            Message = FirewallSummary;
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            Message = "Administrator approval was cancelled. You can retry firewall setup in Connections.";
+            diagnostics.Record("Firewall setup cancelled at administrator prompt.");
+        }
+        catch (Exception ex) { Message = ex.Message; diagnostics.Record("Firewall setup did not complete: " + ex.GetType().Name); }
+        finally { hostGate.Release(); NotifyHost(); }
+    }
+
+    private async Task UpdateFirewallAsync(int portNumber, bool force = false)
+    {
+        var target = LanFirewall.For(listenerHost.LanAdapter, portNumber);
+        if (!force && target == firewall && DateTimeOffset.UtcNow < firewallChecked.AddSeconds(30)) return;
+        firewall = target;
+        firewallChecked = DateTimeOffset.UtcNow;
+        firewallCoverage = LanFirewall.Coverage.Unknown;
+        FirewallRuleMissing = false;
+        try
+        {
+            if (target is null) { FirewallSummary = "Start a local network listener to check firewall access."; return; }
+            var coverage = await Task.Run(target.Check);
+            FirewallRuleMissing = coverage == LanFirewall.Coverage.Missing;
+            firewallCoverage = coverage;
+            FirewallSummary = coverage switch {
+                LanFirewall.Coverage.Allowed => "A recognized inbound rule matches this listener. Phone reachability is checked separately.",
+                LanFirewall.Coverage.FirewallOff => "Windows Firewall is off for this network profile.",
+                LanFirewall.Coverage.Blocked => "An inbound Block rule may affect this listener. Review Windows Firewall before adding an allowance.",
+                LanFirewall.Coverage.PolicyRestricted => "Windows reports an inbound or managed-policy restriction. An app allowance may not take effect.",
+                _ => "No recognized app allowance covers the local subnet. Windows policy or security software may also affect access."
+            };
+        }
+        catch (Exception) { FirewallSummary = "Windows could not verify firewall access."; }
+    }
 
     private void DetectNetwork()
     {
@@ -396,19 +599,30 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             pairing.ClosePairing(); ClearPairingQr(); pairingExpires = null; pairingCode = "— — — — — —";
             Notify(nameof(PairingCode)); Notify(nameof(PairingExpiry));
         }
-        networkSummary = !listenerHost.HasLanListener ? "Local network waiting · use a trusted Private/Domain network"
-            : $"Local network ready · {listenerHost.NetworkConnection.LocalAddress}";
+        networkSummary = !listenerHost.HasLanListener ? "Local network waiting · check Connections"
+            : $"Local network ready · {listenerHost.LanAdapter?.Name ?? "Localhost"} · {listenerHost.LanAdapter?.Profile ?? "Loopback"} · {listenerHost.NetworkConnection.LocalAddress}";
+        await UpdateFirewallAsync(number);
+        var candidates = string.Join(", ", NetworkChoices.Where(a => a.Address != "auto" && a.Address != "127.0.0.1")
+            .Select(a => $"{a.Label} ({(a.Eligible(listenerHost.PublicGrant) ? "eligible" : "skipped")}, gateway={a.HasGateway})"));
+        diagnostics.Record($"{candidates} | {networkSummary} | {FirewallSummary} {string.Join(" ", errors)}");
         if (errors.Count > 0) Message = string.Join(" ", errors);
         else if (listenerHost.HasNetworkListener)
             Message = "Ready. Automatic on your phone tries local network, Tailscale, then Bluetooth." + listenerHost.DiscoverySummary;
         else Message = "Network connections are waiting. Paired phones can still use Bluetooth when available.";
         NotifyHost();
-        if (pairing.Clients.Count == 0 && listenerHost.HasNetworkListener && !pairing.IsPairingOpen)
-            OpenPairing.Execute(null);
+        RefreshPairingWindow();
+        if (listenerHost.HasNetworkListener && pairing.TryOpenInitialPairing() is { } initial)
+            DisplayPairingSession(initial);
     }
 
     private async Task StopConnectionsAsync()
     {
+        listenerHost.PublicGrant = null;
+        firewall = null;
+        FirewallRuleMissing = false;
+        firewallCoverage = LanFirewall.Coverage.Unknown;
+        FirewallSummary = "";
+        diagnostics.Record("Connections stopped.");
         await listenerHost.StopBluetoothAsync();
         Notify(nameof(BluetoothConnectionSummary));
         pairing.ClosePairing(); ClearPairingQr();
@@ -452,7 +666,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             const string recovered = "Connection identity reset and all previous phone access revoked. Pair each phone again using a new QR. Pending timers continue.";
             if (connectionsEnabled)
             {
-                try { await RefreshConnectionsAsync(); }
+                try { await RefreshConnectionsAsync(); if (listenerHost.HasNetworkListener) OpenPairingSession(); }
                 catch (Exception ex) { Message = recovered + " Connections are waiting: " + ex.Message; Tick(); return; }
             }
             Message = connectionsEnabled ? recovered : recovered + " Connections remain paused; select Start connections when ready.";
@@ -468,7 +682,9 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         {
             nameof(RemoteUrl), nameof(Fingerprint), nameof(HostButtonText),
             nameof(CanEditConnection), nameof(IsHosting), nameof(HostStatus),
+            nameof(PairingNeedsPublicApproval), nameof(PairingPublicNetwork), nameof(CanPairingAction),
             nameof(PairingHint), nameof(PairingButtonText), nameof(CanResetIdentity),
+            nameof(DiagnosticConnectionSummary), nameof(FirewallStatus), nameof(LocalBadge), nameof(ShowPublicOption), nameof(PublicAction), nameof(FirewallSummary), nameof(CanConfigureFirewall),
             nameof(NetworkSummary), nameof(TailscaleEnabled), nameof(TailscaleUrl),
             nameof(HasTailscaleAddress), nameof(TailscaleConnectionSummary)
         })
@@ -524,8 +740,24 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         Notify(nameof(ConnectionHint));
     }
 
+    private void RefreshPairingWindow()
+    {
+        if (!pairing.IsPairingOpen)
+        {
+            ClearPairingQr();
+            if (pairingExpires is not null)
+            {
+                pairingExpires = null;
+                pairingCode = "— — — — — —";
+                pairingExpiry = "Pairing closed. Select Show pairing QR to open a new window.";
+                Notify(nameof(PairingCode)); Notify(nameof(PairingExpiry));
+            }
+        }
+    }
+
     private void Tick()
     {
+        NotifyVerbose();
         _ = RefreshMonitoringAsync();
         RefreshPresence();
         RemoteDesktop.UpdateViewer(pairing.RemoteDesktopViewer, listenerHost.HasNetworkListener);
@@ -534,7 +766,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             _ = CheckNetworkAsync();
             _ = RemoteDesktop.PollAsync();
         }
-        if (!pairing.IsPairingOpen) ClearPairingQr();
+        RefreshPairingWindow();
         if (pairingExpires is { } expiry)
         {
             var remaining = expiry - DateTimeOffset.UtcNow;
@@ -627,11 +859,16 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         if (!listenerHost.HasNetworkListener || !listenerHost.HasCertificate)
         {
             Message = listenerHost.BluetoothInfo?.Available == true
-                ? "Connect this PC to a trusted Wi-Fi network for first-time pairing. Paired phones can use Bluetooth."
+                ? "Connect this PC to an approved Ethernet or Wi-Fi network for first-time pairing. Paired phones can use Bluetooth."
                 : "Select Start connections before adding a phone.";
             return;
         }
-        var window = pairing.OpenPairingSession();
+        try { DisplayPairingSession(pairing.OpenPairingSession()); }
+        catch (Exception ex) { Message = ex.Message; }
+    }
+
+    private void DisplayPairingSession(PairingSession window)
+    {
         try
         {
             var invitation = PairingInvitation.CreateJson(Environment.MachineName, RemoteUrl, Fingerprint, window);

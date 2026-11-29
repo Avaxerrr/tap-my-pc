@@ -80,7 +80,9 @@ class PairingInvitation {
           'The PC returned an invalid pairing response.',
         );
       }
-      return client.verifiedProfile.withToken(token);
+      return client.verifiedProfile
+          .withToken(token)
+          .withNetworkHints(result['networkConnection']);
     } finally {
       client.close();
     }

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tapmypc_mobile/connection.dart';
 import 'package:tapmypc_mobile/selected_connection.dart';
@@ -34,7 +35,230 @@ class RouteApi extends PcApi {
   }
 }
 
+class HintRouteApi extends RouteApi {
+  final Map<String, dynamic> hints;
+  HintRouteApi(
+    super.profile,
+    super.calls, {
+    super.failure,
+    required this.hints,
+  });
+  @override
+  Future<dynamic> request(
+    String path, {
+    String method = 'GET',
+    Object? body,
+  }) async {
+    final status = Map<String, dynamic>.from(
+      await super.request(path, method: method, body: body),
+    );
+    status['networkConnection'] = hints;
+    return status;
+  }
+}
+
+class StalledRouteApi extends RouteApi {
+  final pending = Completer<Map<String, dynamic>>();
+  bool closed = false;
+  StalledRouteApi(super.profile, super.calls);
+  @override
+  Future<dynamic> request(String path, {String method = 'GET', Object? body}) {
+    calls.add('$method ${profile.address}$path');
+    return pending.future;
+  }
+
+  @override
+  void close() {
+    closed = true;
+    super.close();
+  }
+}
+
 void main() {
+  test(
+    'Ethernet loss uses an authenticated saved Wi-Fi hint without discovery or enrollment',
+    () async {
+      const wifiAddress = 'https://192.168.1.5:45831';
+      final learned = pc.withNetworkHints({
+        'localAddress': lan,
+        'localCandidates': [lan, wifiAddress],
+      });
+      final saved = PcProfile.fromJson(learned.toJson());
+      final calls = <String>[];
+      final result = await connectSelectedPc(
+        saved,
+        [],
+        wifi: (p) => RouteApi(
+          p,
+          calls,
+          failure: p.address == lan
+              ? const SocketException('Cable unplugged')
+              : null,
+        ),
+      );
+      expect(calls, ['GET $lan/status', 'GET $wifiAddress/status']);
+      expect(result.profile.address, wifiAddress);
+      expect(result.profile.token, pc.token);
+      expect(result.profile.pin, pc.pin);
+      expect(result.profile.keyPin, pc.keyPin);
+      expect(result.profile.localCandidates, [lan, wifiAddress]);
+      result.api.close();
+      final back = await connectSelectedPc(
+        result.profile,
+        [],
+        wifi: (p) => RouteApi(
+          p,
+          calls,
+          failure: p.address == wifiAddress
+              ? const SocketException('Listener moved')
+              : null,
+        ),
+      );
+      expect(back.profile.address, lan);
+      expect(back.profile.token, pc.token);
+      back.api.close();
+    },
+  );
+
+  test(
+    'Optional route hints are bounded, private IPv4 only and replace revoked hints',
+    () {
+      final learned = pc.withNetworkHints({
+        'localCandidates': [
+          'http://192.168.1.4:45831',
+          'https://8.8.8.8:45831',
+          'https://100.80.90.100:45831',
+          'https://127.0.0.1:45831',
+          'https://192.168.1.5:45831',
+          'https://192.168.1.5:45831',
+          'https://10.0.0.2:45831',
+          'https://172.20.1.2:45831',
+          'https://10.0.0.3:45831',
+        ],
+      });
+      expect(learned.localCandidates, [
+        'https://192.168.1.5:45831',
+        'https://10.0.0.2:45831',
+        'https://172.20.1.2:45831',
+      ]);
+      expect(
+        learned.withNetworkHints({}).localCandidates,
+        learned.localCandidates,
+      );
+      expect(
+        learned.withNetworkHints({'localCandidates': []}).localCandidates,
+        isEmpty,
+      );
+      expect(
+        selectedNetworkAddresses(learned.withConnectionMode('tailscale'), []),
+        [tail],
+      );
+      expect(
+        selectedNetworkAddresses(learned.withConnectionMode('bluetooth'), []),
+        isEmpty,
+      );
+    },
+  );
+
+  testWidgets(
+    'A stalled local status is closed before Tailscale fallback after four seconds',
+    (tester) async {
+      final calls = <String>[];
+      final stalled = StalledRouteApi(pc, calls);
+      final resultFuture = connectSelectedPc(
+        pc,
+        [],
+        wifi: (p) => p.address == lan ? stalled : RouteApi(p, calls),
+      );
+      await tester.pump(const Duration(seconds: 4));
+      final result = await resultFuture;
+      expect(stalled.closed, isTrue);
+      expect(result.profile.address, tail);
+      expect(calls, ['GET $lan/status', 'GET $tail/status']);
+      result.api.close();
+    },
+  );
+
+  test(
+    'A healthy Tailscale connection is reused when LAN is still unavailable',
+    () async {
+      final calls = <String>[];
+      final active = RouteApi(pc.atAddress(tail), calls);
+      var reopened = false;
+      final result = await connectSelectedPc(
+        active.profile,
+        [],
+        activeApi: active,
+        wifi: (p) {
+          if (p.address == tail) reopened = true;
+          return RouteApi(
+            p,
+            calls,
+            failure: const SocketException('Unavailable'),
+          );
+        },
+      );
+      expect(reopened, isFalse);
+      expect(identical(result.api, active), isTrue);
+      result.api.close();
+    },
+  );
+
+  test(
+    'Fresh discovery has priority and preserves the saved fallback slot',
+    () {
+      final hints = [
+        'https://192.168.1.20:45831',
+        'https://192.168.1.21:45831',
+        'https://192.168.1.22:45831',
+      ];
+      expect(selectedNetworkAddresses(pc, hints), [
+        hints[0],
+        hints[1],
+        lan,
+        tail,
+      ]);
+    },
+  );
+
+  test(
+    'Tailscale recovery learns the new LAN address without losing identity',
+    () async {
+      const moved = 'https://192.168.1.25:45831';
+      final calls = <String>[];
+      final result = await connectSelectedPc(
+        pc,
+        [],
+        wifi: (p) => HintRouteApi(
+          p,
+          calls,
+          failure: p.address == lan
+              ? const SocketException('Cable unplugged')
+              : null,
+          hints: {'localAddress': moved, 'tailscaleAddress': tail},
+        ),
+      );
+      expect(result.profile.address, tail);
+      expect(result.profile.localEndpoint, moved);
+      expect(result.profile.pin, pc.pin);
+      expect(result.profile.keyPin, pc.keyPin);
+      expect(result.profile.token, pc.token);
+      final recovered = await connectSelectedPc(
+        result.profile,
+        [],
+        wifi: (p) => RouteApi(p, calls),
+      );
+      expect(recovered.profile.address, moved);
+      expect(
+        calls.every(
+          (call) => call.startsWith('GET ') && call.endsWith('/status'),
+        ),
+        isTrue,
+      );
+      result.api.close();
+      recovered.api.close();
+    },
+  );
   test('Saved VNC password belongs to the PC profile across route changes', () {
     final remembered = pc.withDesktopPassword('testonly');
     final restored = PcProfile.fromJson(remembered.toJson()).atAddress(tail);

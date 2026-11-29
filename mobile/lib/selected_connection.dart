@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:async';
+import 'connection_diagnostics.dart';
 import 'connection.dart';
 import 'bluetooth_connection.dart';
 
@@ -8,9 +10,10 @@ List<String> selectedNetworkAddresses(
   Set<String> excludedAddresses = const {},
 }) {
   final local = {
+    ...addresses.where((a) => !isTailscaleAddress(a)).take(2),
     if (profile.localEndpoint != null) profile.localEndpoint!,
-    ...addresses.where((a) => !isTailscaleAddress(a)),
-  }.where((a) => !excludedAddresses.contains(a)).take(3);
+    ...localRecoveryCandidates(profile.localCandidates),
+  }.where((a) => !excludedAddresses.contains(a)).take(4);
   final tail = [
     if (profile.tailscaleEndpoint != null) profile.tailscaleEndpoint!,
   ].where((a) => !excludedAddresses.contains(a));
@@ -31,15 +34,34 @@ Future<VerifiedPcConnection> connectSelectedPc(
   Set<String> excludedAddresses = const {},
 }) async {
   final mode = profile.connectionMode;
+  ConnectionDiagnostics.record(
+    'Recovery',
+    'Checking saved PC routes ($mode)',
+    detail: true,
+  );
   final network = selectedNetworkAddresses(
     profile,
     addresses,
     excludedAddresses: excludedAddresses,
   );
+  final samePc =
+      activeApi != null &&
+      activeApi.profile.pin == profile.pin &&
+      activeApi.profile.token == profile.token &&
+      activeApi.profile.keyPin == profile.keyPin;
   Object? failure;
   if (mode != 'bluetooth') {
     try {
-      return await reconnectPc(profile, network, createApi: wifi);
+      return await reconnectPc(
+        profile,
+        network,
+        createApi: (candidate) =>
+            samePc &&
+                !activeApi.isBluetooth &&
+                activeApi.profile.address == candidate.address
+            ? activeApi
+            : wifi(candidate),
+      );
     } catch (error) {
       if (error is PcApiException && error.statusCode == 401) rethrow;
       failure = error;
@@ -62,12 +84,18 @@ Future<VerifiedPcConnection> connectSelectedPc(
     );
   }
   // Reuse a healthy active RFCOMM stream when only probing for a better network route.
-  final client = activeApi?.isBluetooth == true
-      ? activeApi!
+  final client = samePc && activeApi.isBluetooth
+      ? activeApi
       : bluetooth(profile);
   try {
-    final status = Map<String, dynamic>.from(await client.request('/status'));
-    return VerifiedPcConnection(client.verifiedProfile, client, status);
+    final status = Map<String, dynamic>.from(
+      await client.request('/status').timeout(const Duration(seconds: 25)),
+    );
+    return VerifiedPcConnection(
+      client.verifiedProfile.withNetworkHints(status['networkConnection']),
+      client,
+      status,
+    );
   } catch (error) {
     client.close();
     if (error is PcApiException && error.statusCode == 401) rethrow;

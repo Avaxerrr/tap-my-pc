@@ -31,7 +31,7 @@
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets/Fonts/*.ttf" />
-    <Resource Include="Assets/Icons/Tailscale.png" />
+    <Resource Include="Assets/Icons/*.png" />
     <Resource Include="Assets/TapMyPC.ico" />
     <EmbeddedResource Include="Assets/Fonts/Inter-OFL.txt" LogicalName="TapMyPC.Licenses.Inter.txt" />
     <EmbeddedResource Include="$(PkgQRCoder)/LICENSE.txt" LogicalName="TapMyPC.Licenses.QRCoder.txt" />

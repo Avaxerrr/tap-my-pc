@@ -33,6 +33,8 @@ public sealed class LocalSettings(string? directoryPath = null, string? legacyDi
     public HostIdentity? ReadIdentity() => Read<HostIdentity>("identity.json");
     public void SaveIdentity(HostIdentity identity) => Write("identity.json", identity);
     public void SaveHost(HostSettings settings) => Write("host.json", settings);
+    public PairingProtection LoadPairingProtection() => Read<PairingProtection>("pairing-protection.json") ?? new();
+    public void SavePairingProtection(PairingProtection protection) => Write("pairing-protection.json", protection);
     public IReadOnlyList<PairedDevice> Load() => Read<List<PairedDevice>>("devices.json") ?? [];
     public void Save(IReadOnlyList<PairedDevice> devices) => Write("devices.json", devices);
 

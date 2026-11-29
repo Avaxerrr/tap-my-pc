@@ -8,14 +8,22 @@ namespace TapMyPC.Windows.Settings;
 
 public static class NetworkTrust
 {
-    public static bool IsTrusted(IPAddress address, bool allowTailscale = false)
+    private static readonly object profileGate = new();
+
+    public static (string Profile, string? Key) Describe(IPAddress address)
     {
-        if (IPAddress.IsLoopback(address)) return true;
+        // COM can return the same wrapper to simultaneous requests; serialize its release.
+        lock (profileGate) return ReadProfile(address);
+    }
+
+    private static (string Profile, string? Key) ReadProfile(IPAddress address)
+    {
+        if (IPAddress.IsLoopback(address)) return ("Loopback", null);
         var adapter = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n =>
             n.GetIPProperties().UnicastAddresses.Any(a => a.Address.Equals(address)));
-        if (adapter is null || adapter.OperationalStatus != OperationalStatus.Up) return false;
-        if (TailscaleNetwork.IsAdapter(address.ToString(), adapter.Name, adapter.Description)) return allowTailscale;
-        if (!Guid.TryParse(adapter.Id, out var adapterId)) return false;
+        if (adapter is null || adapter.OperationalStatus != OperationalStatus.Up) return ("Unknown", null);
+        if (TailscaleNetwork.IsAdapter(address.ToString(), adapter.Name, adapter.Description)) return ("Tailscale", null);
+        if (!Guid.TryParse(adapter.Id, out var adapterId)) return ("Unknown", null);
         object? manager = null, networks = null;
         try
         {
@@ -35,19 +43,35 @@ public static class NetworkTrust
                         {
                             Marshal.ThrowExceptionForHR(((INetworkConnection)connection).GetAdapterId(out var currentAdapter));
                             if (currentAdapter == adapterId)
-                                return category is 1 or 2; // Private or DomainAuthenticated
+                            {
+                                if (category == 1) return ("Private", null);
+                                if (category == 2) return ("Domain", null);
+                                if (category == 0 && ((INetwork)network).GetNetworkId(out var id) == 0 && id != Guid.Empty)
+                                    return ("Public", $"{adapterId:D}/{id:D}");
+                                return ("Unknown", null);
+                            }
                         }
                         finally { Release(connection); }
                     }
                 }
                 finally { Release(connections); Release(network); }
             }
-            return false;
+            return ("Unknown", null);
         }
         catch (Exception ex) when (ex is COMException or ArgumentException or InvalidCastException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
-        { return false; }
+        { return ("Unknown", null); }
         finally { Release(networks); Release(manager); }
     }
+    [ComImport, Guid("DCB00002-570F-4A9B-8D69-199FDBA5723B"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+    private interface INetwork
+    {
+        [PreserveSig] int GetName();
+        [PreserveSig] int SetName();
+        [PreserveSig] int GetDescription();
+        [PreserveSig] int SetDescription();
+        [PreserveSig] int GetNetworkId(out Guid id);
+    }
+
     // GetAdapterId returns a GUID, which the Automation binder cannot marshal.
     // Use the typed dual-interface vtable from the Windows SDK instead.
     [ComImport, Guid("DCB00005-570F-4A9B-8D69-199FDBA5723B"), InterfaceType(ComInterfaceType.InterfaceIsDual)]

@@ -23,6 +23,7 @@ namespace TapMyPC.Desktop.Connections;
 internal sealed class ConnectionListenerHost
 {
     private readonly LocalSettings settings;
+    private readonly ConnectionDiagnostics diagnostics;
     private readonly PairingService pairing;
     private readonly PowerScheduler scheduler;
     private readonly IDeviceController device;
@@ -42,6 +43,7 @@ internal sealed class ConnectionListenerHost
     private IPAddress? listeningAddress;
     private IPAddress? listeningTailscaleAddress;
     private volatile NetworkAddress? listeningLanAdapter;
+    private volatile string[] localCandidates = [];
     private X509Certificate2? certificate;
     private ConnectionAdvertisement? advertisement;
     private int remoteDesktopRevision;
@@ -58,9 +60,10 @@ internal sealed class ConnectionListenerHost
         IMonitoringSource monitoring,
         Func<IReadOnlyList<NetworkAddress>> readNetworkAddresses,
         Func<string> readPort,
-        bool enableBluetoothTransport)
+        bool enableBluetoothTransport, ConnectionDiagnostics diagnostics)
     {
         this.settings = settings;
+        this.diagnostics = diagnostics;
         this.pairing = pairing;
         this.scheduler = scheduler;
         this.device = device;
@@ -76,10 +79,13 @@ internal sealed class ConnectionListenerHost
         {
             bluetoothHost = new(
                 settings, pairing, scheduler, device, bluetooth, outputs, shortcuts, monitors,
-                () => NetworkConnection, monitoring);
+                () => NetworkConnection, monitoring, diagnostics);
         }
     }
 
+    public NetworkAddress? LanAdapter => listeningLanAdapter;
+    private volatile string? publicGrant;
+    public string? PublicGrant { get => publicGrant; set => publicGrant = value; }
     public bool HasLanListener => lanServer is not null;
     public bool HasTailscaleListener => tailscaleServer is not null;
     public bool HasNetworkListener => HasLanListener || HasTailscaleListener;
@@ -94,7 +100,9 @@ internal sealed class ConnectionListenerHost
     public NetworkConnectionInfo NetworkConnection => new(
         HasLanListener ? $"https://{listeningAddress}:{readPort()}" : null,
         HasTailscaleListener ? TailscaleUrl : null,
-        HasLanListener ? listeningLanAdapter?.WakeOnLan : null);
+        HasLanListener ? listeningLanAdapter?.WakeOnLan : null,
+        HasLanListener ? listeningLanAdapter?.AdapterKind : null,
+        localCandidates);
 
     // The caller marshals these events to the UI dispatcher and serializes listener operations.
     public event Action<bool>? RecheckRequested;
@@ -103,14 +111,14 @@ internal sealed class ConnectionListenerHost
     {
         NetworkChange.NetworkAddressChanged += OnNetworkChanged;
         SystemEvents.SessionSwitch += OnDesktopSessionSwitch;
-        if (bluetoothHost is not null) SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
     }
 
     public void StopWatchingChanges()
     {
         NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
         SystemEvents.SessionSwitch -= OnDesktopSessionSwitch;
-        if (bluetoothHost is not null) SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
     }
 
     private void OnNetworkChanged(object? sender, EventArgs e) => RecheckRequested?.Invoke(false);
@@ -138,20 +146,22 @@ internal sealed class ConnectionListenerHost
         IPAddress? localIp = null;
         try
         {
-            var candidate = IPAddress.Parse(AddressSelection.Resolve(address, available.Where(n => !n.IsTailscale)));
-            if (NetworkTrust.IsTrusted(candidate)) localIp = candidate;
+            if (!available.Any(a => a.NetworkKey == PublicGrant && a.Profile == "Public")) PublicGrant = null;
+            localIp = IPAddress.Parse(AddressSelection.ResolveLan(address, available, PublicGrant));
         }
         catch (InvalidOperationException) { }
 
         var tail = tailscaleEnabled ? available.FirstOrDefault(n => n.IsTailscale) : null;
         var tailIp = tail is null ? null : IPAddress.Parse(tail.Address);
-        if (tailIp is not null && !NetworkTrust.IsTrusted(tailIp, allowTailscale: true)) tailIp = null;
+        if (tailIp is not null && NetworkTrust.Describe(tailIp).Profile != "Tailscale") tailIp = null;
         var errors = new List<string>();
         if (certificate is not null && HostCertificate.NeedsRenewal(certificate))
             await StopNetworkAsync();
 
         // The two listeners rebind independently when their selected adapters change.
-        if (lanServer is not null && !Equals(localIp, listeningAddress))
+        var nextAdapter = available.FirstOrDefault(a => a.Address == localIp?.ToString());
+        if (lanServer is not null && (!Equals(localIp, listeningAddress) ||
+            nextAdapter?.NetworkKey != listeningLanAdapter?.NetworkKey || nextAdapter?.Profile != listeningLanAdapter?.Profile))
         {
             advertisement?.Dispose();
             advertisement = null;
@@ -188,10 +198,13 @@ internal sealed class ConnectionListenerHost
                             advertisement = new(
                                 localIp, port, certificate.GetCertHashString(HashAlgorithmName.SHA256),
                                 HostCertificate.KeyFingerprint(certificate));
+                            DiscoverySummary = "";
+                            diagnostics.Record($"Discovery advertising {localIp}:{port}");
                         }
-                        catch
+                        catch (Exception ex)
                         {
                             DiscoverySummary = " Local discovery is unavailable; saved addresses still work.";
+                            diagnostics.Record($"Discovery unavailable ({ex.GetType().Name})");
                         }
                     }
                 }
@@ -210,6 +223,10 @@ internal sealed class ConnectionListenerHost
 
         listeningLanAdapter = listeningAddress is null ? null
             : available.FirstOrDefault(n => !n.IsTailscale && n.Address == listeningAddress.ToString());
+        localCandidates = HasLanListener
+            ? AddressSelection.RecoveryCandidates(address, available, PublicGrant)
+                .Select(ip => $"https://{ip}:{port}").ToArray()
+            : [];
         return errors;
     }
 
@@ -226,12 +243,22 @@ internal sealed class ConnectionListenerHost
             remoteDesktopPort: 5900,
             remoteDesktopRevision: () => Volatile.Read(ref remoteDesktopRevision),
             remoteDesktopAudio: remoteDesktopAudio,
-            wakeRelay: wakeRelay);
+            wakeRelay: wakeRelay,
+            connectionResult: (operation, status, requestId, source, elapsed) =>
+                diagnostics.Record($"{transport} {operation} HTTP {status} request={requestId} from={source} listener={ip}:{port} elapsedMs={elapsed}",
+                    detail: operation == "Status" && status < 400),
+            allowRequest: transport != RemoteTransport.WiFi || IPAddress.IsLoopback(ip) ? null : () =>
+            {
+                var profile = NetworkTrust.Describe(ip);
+                return profile.Profile is "Private" or "Domain" ||
+                    (profile.Profile == "Public" && profile.Key is not null && profile.Key == PublicGrant);
+            });
 
     public Task StopBluetoothAsync() => bluetoothHost?.StopAsync() ?? Task.CompletedTask;
 
     public async Task StopNetworkAsync()
     {
+        localCandidates = [];
         advertisement?.Dispose();
         advertisement = null;
         if (lanServer is not null)

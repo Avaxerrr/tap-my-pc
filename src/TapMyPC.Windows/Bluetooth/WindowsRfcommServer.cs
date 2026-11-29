@@ -13,6 +13,7 @@ namespace TapMyPC.Windows.Bluetooth;
 public sealed class WindowsRfcommServer : IAsyncDisposable
 {
     private readonly IPEndPoint endpoint;
+    private readonly Action<string>? log;
     private readonly CancellationTokenSource lifetime = new();
     private readonly ConcurrentDictionary<Guid, StreamSocket> connections = new();
     private readonly ConcurrentDictionary<Guid, Task> pending = new();
@@ -21,7 +22,7 @@ public sealed class WindowsRfcommServer : IAsyncDisposable
     private StreamSocketListener? listener;
     public BluetoothConnectionInfo Info { get; private set; } = new(false, null, BluetoothConnectionInfo.ServiceUuid);
 
-    private WindowsRfcommServer(IPEndPoint endpoint) => this.endpoint = endpoint;
+    private WindowsRfcommServer(IPEndPoint endpoint, Action<string>? log) { this.endpoint = endpoint; this.log = log; }
 
     public static async Task<bool> RadioReadyAsync()
     {
@@ -29,10 +30,10 @@ public sealed class WindowsRfcommServer : IAsyncDisposable
         return radios.Any(r => r.Kind == RadioKind.Bluetooth && r.State == RadioState.On);
     }
 
-    public static async Task<WindowsRfcommServer> StartAsync(IPEndPoint endpoint)
+    public static async Task<WindowsRfcommServer> StartAsync(IPEndPoint endpoint, Action<string>? log = null)
     {
         if (!IPAddress.IsLoopback(endpoint.Address)) throw new ArgumentException("Bluetooth forwarding must target the local process.");
-        var server = new WindowsRfcommServer(endpoint);
+        var server = new WindowsRfcommServer(endpoint, log);
         try
         {
             var adapter = await BluetoothAdapter.GetDefaultAsync();
@@ -56,6 +57,7 @@ public sealed class WindowsRfcommServer : IAsyncDisposable
     {
         if (lifetime.IsCancellationRequested || !slots.Wait(0)) { args.Socket.Dispose(); return; }
         var id = Guid.NewGuid();
+        log?.Invoke("RFCOMM stream accepted");
         connections[id] = args.Socket;
         var task = ForwardAsync(args.Socket);
         pending[id] = task;
@@ -83,7 +85,8 @@ public sealed class WindowsRfcommServer : IAsyncDisposable
                 socket.Dispose(); tcp.Dispose();
                 try { await Task.WhenAll(inbound, outbound); } catch { }
             }
-            catch (Exception) { /* Closing/failed links cannot stop the listener. */ }
+            catch (Exception ex) { if (!lifetime.IsCancellationRequested) log?.Invoke($"RFCOMM forwarding ended ({ex.GetType().Name})"); }
+            finally { log?.Invoke("RFCOMM stream closed"); }
         }
     }
 

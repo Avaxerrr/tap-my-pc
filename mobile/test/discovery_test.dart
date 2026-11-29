@@ -1,7 +1,23 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tapmypc_mobile/connection.dart';
+import 'package:tapmypc_mobile/discovery.dart';
 
 void main() {
+  test('Rediscovered addresses move first and hints expire per PC', () {
+    var now = DateTime.utc(2026, 11, 29);
+    final cache = PcDiscoveryCandidates(now: () => now);
+    cache.record('pc-a', 'old');
+    cache.record('pc-a', 'new');
+    cache.record('pc-b', 'other');
+    expect(cache.addresses('pc-a'), ['new', 'old']);
+    cache.record('pc-a', 'old');
+    expect(cache.addresses('pc-a'), ['old', 'new']);
+    now = now.add(const Duration(minutes: 5));
+    expect(cache.addresses('pc-a'), isEmpty);
+    cache.record('pc-a', 'current');
+    expect(cache.addresses('pc-a'), ['current']);
+    expect(cache.addresses('pc-b'), isEmpty);
+  });
   final pin = List.filled(64, 'a').join();
   final profile = PcProfile(
     'Home',

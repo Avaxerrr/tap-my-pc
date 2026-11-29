@@ -590,7 +590,12 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
       expect(find.text('Offline'), findsOneWidget);
-      expect(find.byKey(const Key('connection-status')), findsNothing);
+      expect(
+        find.text(
+          'Could not reach Test desktop using the selected connection mode. Check Connection settings and diagnostics. Router or guest Wi-Fi isolation may block local access.',
+        ),
+        findsOneWidget,
+      );
     }
     await dispose(tester);
   });

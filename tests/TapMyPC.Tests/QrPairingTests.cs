@@ -62,7 +62,7 @@ public sealed class QrPairingTests
         var window = service.OpenPairingSession();
         var outcomes = await Task.WhenAll(Enumerable.Range(0, 12).Select(i => Task.Run(() =>
         {
-            try { return service.PairQr(window.QrSecret, $"Phone {i}"); }
+            try { return i % 2 == 0 ? service.PairQr(window.QrSecret, $"Phone {i}") : service.Pair(window.Code, $"Phone {i}"); }
             catch (UnauthorizedAccessException) { return null; }
         })));
         Assert.Single(outcomes, x => x is not null);

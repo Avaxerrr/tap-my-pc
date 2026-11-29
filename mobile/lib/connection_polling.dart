@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'connection.dart';
 import 'selected_connection.dart';
+import 'bluetooth_connection.dart';
+import 'connection_diagnostics.dart';
 
 typedef PcStatusReading = ({
   PcApi client,
@@ -19,12 +21,20 @@ typedef PcDeviceLists = ({
 /// Owns the polling cadence and the API connection that commands can use.
 class PcConnectionPolling {
   final PcApi Function(PcProfile) createApi;
+  final PcApi Function(PcProfile) createBluetooth;
+  PcApi? _upgradeApi;
+  VerifiedPcConnection? _upgrade;
+  PcApiException? _upgradeRejection;
+  int _generation = 0, _upgradeCursor = 0, _lastUpgradeTick = -1;
   PcApi? _api;
   Timer? _timer;
   int _ticks = 0;
   bool _refreshing = false;
 
-  PcConnectionPolling({required this.createApi});
+  PcConnectionPolling({
+    required this.createApi,
+    this.createBluetooth = BluetoothPcApi.new,
+  });
 
   PcApi? get api => _api;
   bool get isRefreshing => _refreshing;
@@ -45,27 +55,43 @@ class PcConnectionPolling {
     required void Function(PcDeviceLists lists) onDevices,
     required void Function(Object error) onFailure,
   }) async {
+    if (_refreshing) return;
     final client = _api;
     _refreshing = true;
     try {
       Map<String, dynamic> status;
       VerifiedPcConnection? recovered;
-      final preferNetwork =
-          profile.connectionMode == 'auto' &&
-          _ticks % 5 == 0 &&
-          client != null &&
-          client.transportLabel != 'Local network';
-      if (client == null || preferNetwork) {
+      if (_upgradeRejection case final rejection?) {
+        _upgradeRejection = null;
+        throw rejection;
+      }
+      if (_upgrade != null && canAdoptConnection()) {
+        recovered = _upgrade;
+        _upgrade = null;
+        status = recovered!.status;
+      } else if (client == null) {
         recovered = await connectSelectedPc(
           profile,
           addresses,
           wifi: createApi,
-          activeApi: client,
+          bluetooth: createBluetooth,
         );
         status = recovered.status;
       } else {
         try {
-          status = Map<String, dynamic>.from(await client.request('/status'));
+          status = Map<String, dynamic>.from(
+            await client
+                .request('/status')
+                .timeout(
+                  Duration(
+                    seconds: client.isBluetooth
+                        ? 25
+                        : isTailscaleAddress(client.profile.address)
+                        ? 8
+                        : 4,
+                  ),
+                ),
+          );
         } catch (error) {
           if (!isCurrent()) return;
           disconnect();
@@ -75,6 +101,7 @@ class PcConnectionPolling {
             profile,
             addresses,
             wifi: createApi,
+            bluetooth: createBluetooth,
             excludedAddresses: client.isBluetooth
                 ? {}
                 : {client.profile.address},
@@ -99,6 +126,9 @@ class PcConnectionPolling {
         status: status,
         recoveredProfile: recovered?.profile,
       ));
+      if (isCurrent()) {
+        _checkPreferredRoute(profile, addresses, active, isCurrent);
+      }
       if (loadDevices) {
         final lists = await _loadDevices(active);
         if (isCurrent()) onDevices(lists);
@@ -111,6 +141,79 @@ class PcConnectionPolling {
     } finally {
       _refreshing = false;
     }
+  }
+
+  void _checkPreferredRoute(
+    PcProfile profile,
+    Iterable<String> addresses,
+    PcApi active,
+    bool Function() isCurrent,
+  ) {
+    if (profile.connectionMode != 'auto' ||
+        active.transportLabel == 'Local network' ||
+        _ticks % 5 != 0 ||
+        _lastUpgradeTick == _ticks ||
+        _upgradeApi != null ||
+        _upgrade != null) {
+      return;
+    }
+    _lastUpgradeTick = _ticks;
+    final higher = selectedNetworkAddresses(profile, addresses)
+        .where(
+          (address) =>
+              active.isBluetooth ||
+              (!isTailscaleAddress(address) &&
+                  address != active.profile.address),
+        )
+        .toList();
+    if (higher.isEmpty) return;
+    final address = higher[_upgradeCursor++ % higher.length];
+    final generation = _generation;
+    PcApi probe;
+    try {
+      probe = createApi(profile.atAddress(address));
+    } catch (_) {
+      return;
+    }
+    // Test clients may deliberately return a shared instance; never take ownership of it.
+    if (identical(probe, active)) return;
+    _upgradeApi = probe;
+    ConnectionDiagnostics.record(
+      'Recovery',
+      'Checking preferred route $address while keeping ${active.transportLabel}',
+      detail: true,
+    );
+    unawaited(() async {
+      var retained = false;
+      try {
+        final status = Map<String, dynamic>.from(
+          await probe
+              .request('/status')
+              .timeout(Duration(seconds: isTailscaleAddress(address) ? 8 : 4)),
+        );
+        if (generation == _generation &&
+            identical(_api, active) &&
+            isCurrent()) {
+          _upgrade = VerifiedPcConnection(
+            probe.verifiedProfile.withNetworkHints(status['networkConnection']),
+            probe,
+            status,
+          );
+          retained = true;
+        }
+      } catch (error) {
+        if (generation == _generation &&
+            identical(_api, active) &&
+            isCurrent() &&
+            error is PcApiException &&
+            error.statusCode == 401) {
+          _upgradeRejection = error;
+        }
+      } finally {
+        if (!retained) probe.close();
+        if (identical(_upgradeApi, probe)) _upgradeApi = null;
+      }
+    }());
   }
 
   Future<PcDeviceLists> _loadDevices(PcApi client) async {
@@ -156,8 +259,16 @@ class PcConnectionPolling {
   }
 
   void disconnect() {
+    _generation++;
     _api?.close();
     _api = null;
+    _upgradeApi?.close();
+    _upgradeApi = null;
+    _upgrade?.api.close();
+    _upgrade = null;
+    _upgradeRejection = null;
+    _upgradeCursor = 0;
+    _lastUpgradeTick = -1;
   }
 
   void dispose() {

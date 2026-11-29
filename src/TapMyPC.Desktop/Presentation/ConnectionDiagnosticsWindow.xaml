@@ -1,0 +1,21 @@
+<Window x:Class="TapMyPC.Desktop.Presentation.ConnectionDiagnosticsWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Connection diagnostics" Width="650" Height="620" MinWidth="440" MinHeight="360" WindowStartupLocation="CenterOwner"
+ Background="{DynamicResource BgPrimary}">
+ <Grid Margin="20"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+ <TextBlock Text="Connection diagnostics" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,14"/>
+ <Grid Grid.Row="1"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+ <StackPanel>
+ <TextBlock Text="{Binding DiagnosticConnectionSummary}" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,10"/>
+ <TextBlock Text="If the PC shows no matching request, traffic may have failed before reaching it. Router or guest Wi-Fi isolation can block communication between devices. Check the address, firewall and VPN too; logs alone may not identify the cause." FontSize="11" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,12"/>
+ <TextBlock Text="{Binding VerboseStatus}" Foreground="{DynamicResource AccentText}" FontWeight="SemiBold"/>
+ <Button Content="{Binding VerboseAction}" Command="{Binding EnableVerbose}" HorizontalAlignment="Left" Margin="0,8,0,12"/>
+ <WrapPanel Margin="0,0,0,8"><Button Content="Refresh" Command="{Binding ReadDiagnostics}" Margin="0,0,8,0"/>
+ <Button Content="Copy log" Command="{Binding CopyDiagnostics}" Margin="0,0,8,0"/>
+ <Button Content="Clear logs" Command="{Binding ClearDiagnostics}" ToolTip="Remove saved diagnostic history on this PC. Verbose logging stays active."/></WrapPanel>
+ <TextBlock x:Name="LiveStatus" Text="Live · updates every second" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,6"/>
+ <TextBlock Text="{Binding DiagnosticsFeedback}" Foreground="{DynamicResource AccentText}"/></StackPanel>
+ <TextBox x:Name="Events" Grid.Row="1" Text="{Binding DiagnosticsPreview, Mode=OneWay}" IsReadOnly="True" Padding="12" FontFamily="Consolas" FontSize="12"
+ VerticalContentAlignment="Top" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"/>
+ </Grid></Grid>
+</Window>

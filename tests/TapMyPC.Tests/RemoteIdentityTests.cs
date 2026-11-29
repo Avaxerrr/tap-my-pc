@@ -75,7 +75,10 @@ public sealed class RemoteIdentityTests
     {
         public bool Fail { get; set; }
         private IReadOnlyList<PairedDevice> devices = [];
-        public IReadOnlyList<PairedDevice> Load() => devices;
+        private PairingProtection protection = new();
+    public PairingProtection LoadPairingProtection() => protection;
+    public void SavePairingProtection(PairingProtection value) => protection = value;
+    public IReadOnlyList<PairedDevice> Load() => devices;
         public void Save(IReadOnlyList<PairedDevice> value) {
             if (Fail) throw new IOException("Simulated storage failure.");
             devices = value;

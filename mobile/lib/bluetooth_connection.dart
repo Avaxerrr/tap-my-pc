@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/services.dart';
 import 'connection.dart';
+import 'connection_diagnostics.dart';
 
 class PhoneBluetooth {
   static const channel = MethodChannel('dev.tapmypc/bluetooth');
@@ -51,8 +52,24 @@ class BluetoothPcApi extends PcApi {
     Object? body,
   }) async {
     try {
-      return await (await _client()).request(path, method: method, body: body);
+      final result = await (await _client()).request(
+        path,
+        method: method,
+        body: body,
+      );
+      if (path == '/status') {
+        ConnectionDiagnostics.record('Bluetooth status', 'Succeeded');
+      }
+      return result;
     } catch (error) {
+      if (path == '/status') {
+        ConnectionDiagnostics.record(
+          'Bluetooth status',
+          error is PcApiException
+              ? 'HTTP ${error.statusCode}'
+              : 'RFCOMM or TLS request failed',
+        );
+      }
       if (error is PcApiException) rethrow;
       if (_opening != null && !_closed) {
         String? detail;

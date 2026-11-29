@@ -50,6 +50,47 @@ public sealed class ApiTests : IAsyncLifetime
     public async Task DisposeAsync() { client.Dispose(); await app.StopAsync(); await app.DisposeAsync(); scheduler.Dispose(); certificate.Dispose(); }
 
     [Fact]
+    public async Task EnrollmentReturnsNetworkHintsForRecoveryBeforeTheFirstPoll()
+    {
+        var invitation = pairing.OpenPairingSession();
+        var result = await client.PostAsJsonAsync("/api/v1/pair/qr", new { secret = invitation.QrSecret, name = "Phone" });
+        Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+        var json = await result.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("https://192.168.12.37:45831", json.GetProperty("networkConnection").GetProperty("localAddress").GetString());
+        Assert.NotEmpty(json.GetProperty("token").GetString()!);
+    }
+
+    [Fact]
+    public async Task DiagnosticRequestIdIsSafeAndCanBeMatchedWithoutCredentials()
+    {
+        var id = Guid.NewGuid().ToString("N");
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/status");
+        request.Headers.Add("X-TapMyPC-Request-Id", id);
+        var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(id, Assert.Single(response.Headers.GetValues("X-TapMyPC-Request-Id")));
+        using var invalid = new HttpRequestMessage(HttpMethod.Get, "/api/v1/status");
+        invalid.Headers.Add("X-TapMyPC-Request-Id", "arbitrary-user-content");
+        var replaced = await client.SendAsync(invalid);
+        Assert.True(Guid.TryParseExact(Assert.Single(replaced.Headers.GetValues("X-TapMyPC-Request-Id")), "N", out _));
+    }
+
+    [Fact]
+    public async Task PairingLimitIsSharedByEnrollmentRoutesAndDoesNotConsumeStatusAllowance()
+    {
+        await Authenticate();
+        for (var i = 0; i < 10; i++)
+        {
+            var response = await client.PostAsJsonAsync(i % 2 == 0 ? "/api/v1/pair" : "/api/v1/pair/qr",
+                new { code = "wrong", secret = "wrong", name = "Attempt" });
+            // Authenticate consumed the first pairing request.
+            if (i == 9) Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+            else Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        }
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/status")).StatusCode);
+    }
+
+    [Fact]
     public async Task ActualListenerDeterminesTransportAndBluetoothRadioChangesAreRejected()
     {
         await Authenticate();
@@ -58,12 +99,21 @@ public sealed class ApiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/status")).StatusCode);
         Assert.Equal(RemoteTransport.WiFi, Assert.Single(pairing.ActiveClients).Transport);
         Assert.Equal("我的手機", Assert.Single(pairing.Clients).Name);
+        var loggedStatus = new TaskCompletionSource<(string Operation, int Status, string Request, long Elapsed)>();
         await using var btApp = await ApiHost.StartAsync(IPAddress.Loopback, 0, certificate, device, pairing, scheduler,
-            bluetooth: bluetooth, transport: RemoteTransport.Bluetooth);
+            bluetooth: bluetooth, transport: RemoteTransport.Bluetooth,
+            connectionResult: (operation, status, request, source, elapsed) =>
+                loggedStatus.TrySetResult((operation, status, request, elapsed)));
         using var btClient = new HttpClient(new HttpClientHandler {
             ServerCertificateCustomValidationCallback = (_, cert, _, _) => cert?.Thumbprint == certificate.Thumbprint
         }) { BaseAddress = new Uri(btApp.Urls.Single()) };
         btClient.DefaultRequestHeaders.Authorization = client.DefaultRequestHeaders.Authorization;
+        var correlation = Guid.NewGuid().ToString("N");
+        btClient.DefaultRequestHeaders.Add("X-TapMyPC-Request-Id", correlation);
+        Assert.Equal(HttpStatusCode.OK, (await btClient.GetAsync("/api/v1/status")).StatusCode);
+        var logged = await loggedStatus.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(("Status", 200, correlation), (logged.Operation, logged.Status, logged.Request));
+        Assert.True(logged.Elapsed >= 0);
         var blocked = await btClient.PutAsJsonAsync("/api/v1/bluetooth", new { enabled = false });
         Assert.Equal(HttpStatusCode.UnprocessableEntity, blocked.StatusCode);
         Assert.Contains("Switch to local network or Tailscale", await blocked.Content.ReadAsStringAsync());

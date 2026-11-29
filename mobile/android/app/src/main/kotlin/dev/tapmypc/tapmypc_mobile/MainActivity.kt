@@ -91,6 +91,14 @@ class MainActivity : FlutterActivity() {
                     result.success(configured?.trim()?.takeIf { it.isNotEmpty() } ?: model.ifEmpty { "Android phone" })
                 } else result.notImplemented()
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.tapmypc/discovery_control")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "refresh") {
+                    // Restart also abandons a stuck resolver; generation guards discard late results.
+                    if (sink != null) startDiscovery()
+                    result.success(null)
+                } else result.notImplemented()
+            }
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.tapmypc/discovery")
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink) {

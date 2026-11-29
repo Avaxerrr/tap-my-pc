@@ -6,8 +6,40 @@ TapMyPC is a personal remote for a Windows PC. Use the Flutter Android app or th
 
 | Component | Current development version |
 | --- | --- |
-| Windows desktop and API | **0.18.0 (build 39)** |
-| Android | **0.18.4 (build 48)** |
+| Windows desktop and API | **0.19.14 (build 54)** |
+| Android | **0.19.11 (build 61)** |
+
+Windows 0.19.14 requires a matching executable for positive firewall allowance evidence. Rules exposed without an executable path, including packaged-app entries, no longer incorrectly suppress TapMyPC’s setup prompt.
+
+Windows 0.19.13 logs Bluetooth API request IDs, elapsed times and listener/stream events. Android 0.19.11 checks one preferred route separately while maintaining live status on working Tailscale/Bluetooth connections, and labels Bluetooth diagnostic requests directly.
+
+Windows 0.19.12 and Android 0.19.10 add authenticated alternative LAN recovery hints, refresh Android discovery during offline recovery, and update diagnostics live while open. Hints do not open extra listeners or approve Public networks. Automatic Ethernet-to-Wi-Fi and return were verified on the owner’s home network; broader disruption tests remain.
+
+Windows 0.19.11 and Android 0.19.9 explain that router or guest Wi-Fi isolation can prevent local access, alongside address, firewall and VPN checks.
+
+Windows 0.19.10 offers Public network approval directly in pairing with an explanation of local exposure and session lifetime. The pairing panel distinguishes paused connections from waiting for network approval.
+
+Windows 0.19.9 ranks eligible wired LAN adapters before Wi-Fi when both have gateways, with recognized virtual/VPN drivers last. Android 0.19.8 prioritizes fresh discovery, learns recovery routes at pairing, bounds status probes and reuses healthy Tailscale connections.
+
+Android 0.19.7 accepts an IP alone for manual pairing, adds HTTPS automatically, and uses port 45831 or a saved recovery port unless an explicit port is supplied.
+
+Android 0.19.6 clarifies the manual address field and validates the full HTTPS address and port before connecting.
+
+Windows 0.19.8 keeps diagnostics open alongside the main window, so connection tests can continue while logging is enabled.
+
+Windows 0.19.7 and Android 0.19.5 add Clear logs to connection diagnostics. Clearing removes local history and preserves the active verbose session.
+
+Windows 0.19.6 groups the manual pairing fingerprint with its address and code, reports firewall rule evidence and restrictions, and records diagnostic request IDs. Android 0.19.4 adds the same IDs to enrollment logs and actionable network failure explanations.
+
+Windows 0.19.5 persists pairing attempt limits across restarts, requires local reopening after initial enrollment, and isolates pairing HTTP limits from status traffic.
+
+Windows 0.19.4 uses the supplied Configure icons. Android 0.19.3 and Windows 0.19.4 reduce the Ethernet badge icon to match the other connection badges.
+
+Version 0.19.2 reorganizes desktop Configure by task, adds firewall status cues and a dedicated diagnostics window, and uses the solid Ethernet icon on Windows and Android.
+
+Version 0.19.1 adds a firewall setup prompt, PC adapter badges, and visible verbose logging controls on both clients.
+
+Windows 0.19.0 selects eligible adapters before ranking them and offers scoped firewall setup and session-only Public network approval. Both apps include local connection diagnostics under Advanced.
 
 Windows 0.18.0 adds a browser Wake PC action through another awake TapMyPC host on the target’s LAN and refreshes PC stats while the panel is open.
 

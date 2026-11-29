@@ -5,10 +5,13 @@ namespace TapMyPC.Core.Devices;
 
 public record PairedDevice(Guid Id, string Name, string TokenHash, DateTimeOffset CreatedAt, bool NameCustomized = false, bool RemoteDesktopEnabled = false, bool RemoteDesktopAudioEnabled = false);
 public enum RemoteTransport { WiFi, Bluetooth, Tailscale }
+public record PairingProtection(bool AutomaticEnrollmentUsed = false, int FailedAttempts = 0, DateTimeOffset AttemptsResetAt = default);
 public record PairingSession(string Code, string QrSecret, DateTimeOffset ExpiresAt);
 public record PairedClient(Guid Id, string Name, DateTimeOffset CreatedAt, RemoteTransport? Transport = null, bool RemoteDesktopEnabled = false, bool RemoteDesktopAudioEnabled = false);
 public interface IDeviceStore
 {
+    PairingProtection LoadPairingProtection();
+    void SavePairingProtection(PairingProtection protection);
     IReadOnlyList<PairedDevice> Load();
     void Save(IReadOnlyList<PairedDevice> devices);
 }
@@ -33,10 +36,12 @@ public sealed class PairingService
     private string? code;
     private string? qrSecret;
     private DateTimeOffset expires;
-    private int failedAttempts;
+    private PairingProtection protection;
+    private int sessionFailedAttempts;
+    public static TimeSpan PairingAttemptWindow { get; } = TimeSpan.FromMinutes(1);
 
     public PairingService(IDeviceStore store, TimeProvider clock)
-    { this.store = store; this.clock = clock; devices = store.Load().ToList(); }
+    { this.store = store; this.clock = clock; devices = store.Load().ToList(); protection = store.LoadPairingProtection(); }
 
     public (string Code, DateTimeOffset ExpiresAt) OpenPairing()
     {
@@ -48,16 +53,31 @@ public sealed class PairingService
     {
         lock (gate)
         {
+            if (protection.FailedAttempts >= 5 && clock.GetUtcNow() < protection.AttemptsResetAt)
+                throw new InvalidOperationException("Too many pairing attempts. Wait one minute before opening a new QR on this PC.");
+            var updated = protection with { AutomaticEnrollmentUsed = true };
+            store.SavePairingProtection(updated);
+            protection = updated;
             code = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
             qrSecret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            expires = clock.GetUtcNow().AddMinutes(5); failedAttempts = 0;
+            expires = clock.GetUtcNow().AddMinutes(5);
+            sessionFailedAttempts = 0;
             return new(code, qrSecret, expires);
+        }
+    }
+
+    public PairingSession? TryOpenInitialPairing()
+    {
+        lock (gate)
+        {
+            if (protection.AutomaticEnrollmentUsed || devices.Count > 0) return null;
+            return OpenPairingSession();
         }
     }
 
     public bool IsPairingOpen
     {
-        get { lock (gate) return code is not null && clock.GetUtcNow() < expires && failedAttempts < 5; }
+        get { lock (gate) return code is not null && clock.GetUtcNow() < expires; }
     }
 
     public void ClosePairing()
@@ -77,7 +97,14 @@ public sealed class PairingService
             var expected = qr ? qrSecret : code;
             if (expected is null || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(supplied)))
             {
-                failedAttempts++;
+                var now = clock.GetUtcNow();
+                var attempts = protection.AttemptsResetAt <= now
+                    ? protection with { FailedAttempts = 1, AttemptsResetAt = now.Add(PairingAttemptWindow) }
+                    : protection with { FailedAttempts = protection.FailedAttempts + 1 };
+                // Fail closed even if persistence fails during an invalid attempt.
+                protection = attempts;
+                if (++sessionFailedAttempts >= 5 || attempts.FailedAttempts >= 5) ClosePairing();
+                store.SavePairingProtection(attempts);
                 throw new UnauthorizedAccessException(qr ? "QR pairing is invalid. Generate a new QR on the PC." : "Incorrect pairing code.");
             }
             if (devices.Count >= 20) throw new InvalidOperationException("Remove an existing paired device first.");

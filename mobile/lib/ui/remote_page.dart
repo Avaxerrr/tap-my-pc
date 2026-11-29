@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 
 import '../bluetooth_connection.dart';
 import '../connection.dart';
 import '../connection_polling.dart';
 import '../discovery.dart';
+import '../connection_diagnostics.dart';
 import '../home_screen.dart';
 import '../pairing_page.dart';
 import '../phone_identity.dart';
@@ -47,7 +49,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Map<String, String> deviceErrors = {};
   int epoch = 0;
   StreamSubscription<Map<dynamic, dynamic>>? discoverySubscription;
-  final Map<String, List<String>> candidates = {};
+  final candidates = PcDiscoveryCandidates();
   final Map<String, DateTime> verifiedAt = {};
   final Set<String> pairingRequired = {};
   final Set<String> unsavedProfiles = {};
@@ -69,7 +71,16 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     loadVersion();
     polling.start((retryTick) {
       refresh(devices: deviceErrors.isNotEmpty && retryTick);
-      if (retryTick) probeSaved();
+      if (retryTick) {
+        probeSaved();
+        if (foreground &&
+            selected != null &&
+            status == null &&
+            !editingConnection &&
+            !busy) {
+          unawaited(PcDiscovery().refresh());
+        }
+      }
     });
   }
 
@@ -166,14 +177,14 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     try {
       await polling.refresh(
         profile,
-        candidates[normalizePin(profile.pin)] ?? [],
+        candidates.addresses(normalizePin(profile.pin)),
         isCurrent: () => mounted && generation == epoch,
         canAdoptConnection: () => !busy,
         onReconnecting: () {
-          if (status == null) return;
           setState(() {
             status = null;
-            message = 'Reconnecting to ${profile.name}…';
+            message =
+                'Reconnecting to ${profile.name} · checking available connections…';
           });
         },
         onStatus: (reading) => applyPolledStatus(reading, generation, devices),
@@ -258,7 +269,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         message = 'Pairing required. Scan a new QR on ${selected!.name}.';
       } else {
         message = error is SocketException || error is TimeoutException
-            ? ''
+            ? 'Could not reach ${selected!.name} using the selected connection mode. Check Connection settings and diagnostics. Router or guest Wi-Fi isolation may block local access.'
             : friendly(error);
       }
     });
@@ -396,6 +407,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     if ((original.keyPin == updated.keyPin &&
         original.address == updated.address &&
         original.localEndpoint == updated.localEndpoint &&
+        listEquals(original.localCandidates, updated.localCandidates) &&
         original.tailscaleEndpoint == updated.tailscaleEndpoint &&
         original.bluetoothAddress == updated.bluetoothAddress &&
         original.connectionMode == updated.connectionMode &&
@@ -747,6 +759,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     discoverySubscription = PcDiscovery().events.listen(
       (event) {
         if (!mounted) return;
+        ConnectionDiagnostics.record('Discovery', switch (event['kind']) {
+          'found' => 'Resolved ${event['address']}',
+          'lost' => 'Service unavailable',
+          'started' => 'Looking for PCs',
+          _ => 'Discovery unavailable',
+        }, detail: true);
         if (event['kind'] == 'error') {
           setState(
             () => discoveryMessage =
@@ -765,11 +783,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
           final address = discoveredAddress(profile, event);
           if (address == null) continue;
           final key = normalizePin(profile.pin);
-          final known = candidates.putIfAbsent(key, () => []);
-          if (!known.contains(address)) {
-            known.insert(0, address);
-            if (known.length > 4) known.removeLast();
-          }
+          candidates.record(key, address);
         }
         if (status == null) refresh(devices: true);
         unawaited(probeSaved());
@@ -810,7 +824,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         }
         final generation = epoch;
         try {
-          await polling.probe(profile, [profile.address, ...?candidates[key]], (
+          await polling.probe(profile, candidates.addresses(key), (
             connection,
           ) async {
             if (mounted) {

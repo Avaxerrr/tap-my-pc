@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'connection_diagnostics.dart';
 import 'certificate_identity.dart';
 import 'phone_identity.dart';
 import 'wake_on_lan.dart';
@@ -45,12 +47,34 @@ String connectionModeLabel(String mode) => switch (mode) {
   _ => 'Automatic',
 };
 
+List<String> localRecoveryCandidates(Object? value) {
+  if (value is! List) return const [];
+  final result = <String>{};
+  for (final raw in value.take(12)) {
+    if (raw is! String) continue;
+    try {
+      final endpoint = networkAddress(raw);
+      final bytes = InternetAddress(endpointHost(endpoint)).rawAddress;
+      if (bytes[0] == 10 ||
+          (bytes[0] == 192 && bytes[1] == 168) ||
+          (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)) {
+        result.add(endpoint);
+      }
+    } on FormatException {
+      // Optional recovery hints cannot relax endpoint validation.
+    }
+    if (result.length == 3) break;
+  }
+  return result.toList(growable: false);
+}
+
 /// Keep the active endpoint separate from the saved addresses for each route.
 class PcProfile {
   final String name, address, pin, token;
   final String? keyPin, bluetoothAddress, localAddress, tailscaleAddress;
   final String? desktopPassword;
   final String connectionMode;
+  final List<String> localCandidates;
   final WakeOnLanSettings? wakeOnLan, automaticWakeOnLan;
   WakeOnLanSettings? get effectiveWakeOnLan => wakeOnLan ?? automaticWakeOnLan;
   const PcProfile(
@@ -63,6 +87,7 @@ class PcProfile {
     this.localAddress,
     this.tailscaleAddress,
     this.connectionMode = 'auto',
+    this.localCandidates = const [],
     this.wakeOnLan,
     this.automaticWakeOnLan,
     this.desktopPassword,
@@ -80,6 +105,7 @@ class PcProfile {
     String? localAddress,
     String? tailscaleAddress,
     String? connectionMode,
+    List<String>? localCandidates,
     WakeOnLanSettings? wakeOnLan,
     bool clearWakeOnLan = false,
     WakeOnLanSettings? automaticWakeOnLan,
@@ -95,6 +121,7 @@ class PcProfile {
     localAddress: localAddress ?? localEndpoint,
     tailscaleAddress: tailscaleAddress ?? tailscaleEndpoint,
     connectionMode: connectionMode ?? this.connectionMode,
+    localCandidates: localCandidates ?? this.localCandidates,
     wakeOnLan: clearWakeOnLan ? null : wakeOnLan ?? this.wakeOnLan,
     automaticWakeOnLan: automaticWakeOnLan ?? this.automaticWakeOnLan,
     desktopPassword: clearDesktopPassword
@@ -124,7 +151,11 @@ class PcProfile {
 
   PcProfile withNetworkHints(dynamic value) {
     if (value is! Map) return this;
-    var updated = this;
+    var updated = value.containsKey('localCandidates')
+        ? copy(
+            localCandidates: localRecoveryCandidates(value['localCandidates']),
+          )
+        : this;
     for (final key in ['localAddress', 'tailscaleAddress']) {
       final raw = value[key];
       if (raw is! String) continue;
@@ -158,6 +189,7 @@ class PcProfile {
     if (keyPin != null) 'keyPin': keyPin,
     if (bluetoothAddress != null) 'bluetoothAddress': bluetoothAddress,
     if (localEndpoint != null) 'localAddress': localEndpoint,
+    if (localCandidates.isNotEmpty) 'localCandidates': localCandidates,
     if (tailscaleEndpoint != null) 'tailscaleAddress': tailscaleEndpoint,
     if (connectionMode != 'auto') 'connectionMode': connectionMode,
     if (wakeOnLan != null) 'wakeOnLan': wakeOnLan!.toJson(),
@@ -181,12 +213,30 @@ class PcProfile {
       },
       bluetoothAddress: j['bluetoothAddress'],
       localAddress: j['localAddress'],
+      localCandidates: localRecoveryCandidates(j['localCandidates']),
       tailscaleAddress: j['tailscaleAddress'],
       connectionMode: mode,
       wakeOnLan: WakeOnLanSettings.fromJson(j['wakeOnLan']),
       automaticWakeOnLan: WakeOnLanSettings.fromJson(j['automaticWakeOnLan']),
     );
   }
+}
+
+/// Manual enrollment accepts an IPv4 address, IP:port, or a copied HTTPS link.
+String pairingAddress(String input, {int defaultPort = 45831}) {
+  final raw = input.trim();
+  final uri = Uri.tryParse(raw.contains('://') ? raw : 'https://$raw');
+  if (uri == null ||
+      uri.host.isEmpty ||
+      defaultPort < 1024 ||
+      defaultPort > 65535) {
+    throw const FormatException(
+      'Enter the PC IPv4 address, for example 192.168.1.6. Add :port if the PC uses a custom port.',
+    );
+  }
+  return networkAddress(
+    (uri.hasPort ? uri : uri.replace(port: defaultPort)).toString(),
+  );
 }
 
 String endpointHost(String address) => Uri.parse(address).host;
@@ -259,11 +309,26 @@ class ProfileStore {
   }
 }
 
+String connectionFailure(Object error) => switch (error) {
+  SocketException e
+      when e.osError?.errorCode == 113 || e.osError?.errorCode == 10065 =>
+    'No route to the PC. Router or guest Wi-Fi settings may block communication between devices. Also check the PC address, selected adapter and VPN routing.',
+  SocketException e
+      when e.osError?.errorCode == 111 || e.osError?.errorCode == 10061 =>
+    'Connection refused. Check that PC connections are started at this address and port.',
+  SocketException() || TimeoutException() =>
+    'Could not reach the PC. Check its address, listener, firewall and VPN. Router or guest Wi-Fi isolation may block device-to-device access. A timeout alone cannot identify the cause.',
+  HandshakeException() =>
+    'PC certificate verification or TLS connection failed. Check the PC identity and device clocks.',
+  _ => error.toString(),
+};
+
 class PcApi {
   final PcProfile profile;
   late final HttpClient _client;
   late final String _requestAddress;
   Duration _timeout = const Duration(seconds: 8);
+  bool _bluetoothTunnel = false;
   String get transportLabel =>
       isTailscaleAddress(profile.address) ? 'Tailscale' : 'Local network';
   bool get isBluetooth => false;
@@ -278,6 +343,7 @@ class PcApi {
       throw const FormatException('Invalid Bluetooth tunnel port.');
     }
     _timeout = const Duration(seconds: 25);
+    _bluetoothTunnel = true;
     _initialize('https://127.0.0.1:$port', tunnel: true);
     // A peer/channel carries one RFCOMM stream; queue optional HTTP requests on it.
     _client.maxConnectionsPerHost = 1;
@@ -355,9 +421,63 @@ class PcApi {
     String method = 'GET',
     Object? body,
   }) async {
+    final pairing = path == '/pair' || path == '/pair/qr';
+    if (!pairing && path != '/status') return _send(path, method, body);
+    final base = Uri.parse(_requestAddress);
+    final ip = InternetAddress.tryParse(base.host);
+    final host = ip?.address ?? 'Network host';
+    final port = base.port;
+    final operation = pairing ? 'Pairing' : 'Status';
+    final target = _bluetoothTunnel
+        ? 'Bluetooth $operation'
+        : '$host:$port $operation';
+    final random = Random.secure();
+    final requestId = List.generate(
+      16,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+    final timer = Stopwatch()..start();
+    ConnectionDiagnostics.record(
+      target,
+      'Connecting request=$requestId',
+      detail: !pairing,
+    );
+    try {
+      final result = await _send(path, method, body, requestId: requestId);
+      ConnectionDiagnostics.record(
+        target,
+        'Succeeded request=$requestId elapsedMs=${timer.elapsedMilliseconds}',
+        detail: !pairing,
+      );
+      if (!pairing) ConnectionDiagnostics.record(target, 'Reachable');
+      return result;
+    } catch (error) {
+      final reason = switch (error) {
+        PcApiException e => 'HTTP ${e.statusCode}',
+        HandshakeException() => 'TLS identity or handshake failed',
+        TimeoutException() => 'Timed out',
+        SocketException e =>
+          '${connectionFailure(e)} (OS ${e.osError?.errorCode ?? "unknown"})',
+        _ => 'Connection failed',
+      };
+      ConnectionDiagnostics.record(
+        target,
+        '$reason request=$requestId elapsedMs=${timer.elapsedMilliseconds}',
+      );
+      rethrow;
+    }
+  }
+
+  Future<dynamic> _send(
+    String path,
+    String method,
+    Object? body, {
+    String? requestId,
+  }) async {
     final uri = Uri.parse(_requestAddress).resolve('/api/v1$path');
     final req = await _client.openUrl(method, uri).timeout(_timeout);
     req.followRedirects = false;
+    if (requestId != null) req.headers.set('X-TapMyPC-Request-Id', requestId);
     if (profile.token.isNotEmpty) {
       req.headers.set('Authorization', 'Bearer ${profile.token}');
       final name = await PhoneIdentity.name();
@@ -518,9 +638,15 @@ Future<VerifiedPcConnection> reconnectPc(
       final candidate = profile.atAddress(address);
       client = createApi(candidate);
       final response = Map<String, dynamic>.from(
-        await client.request('/status'),
+        await client
+            .request('/status')
+            .timeout(Duration(seconds: isTailscaleAddress(address) ? 8 : 4)),
       );
-      return VerifiedPcConnection(client.verifiedProfile, client, response);
+      return VerifiedPcConnection(
+        client.verifiedProfile.withNetworkHints(response['networkConnection']),
+        client,
+        response,
+      );
     } catch (error) {
       client?.close();
       if (error is PcApiException && error.statusCode == 401) rethrow;

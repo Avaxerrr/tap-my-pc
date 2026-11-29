@@ -15,19 +15,80 @@ public partial class MainWindow : Window
     private IInputElement? returnFocus;
     private bool switchingDrawer;
 
+    private readonly HashSet<TapMyPC.Windows.Settings.LanFirewall> prompted = [];
+    private bool showingFirewall;
+    private ConnectionDiagnosticsWindow? diagnosticsWindow;
     private bool connectionPulsing;
     public MainWindow()
     {
         InitializeComponent();
         AppearanceViewModel.Apply(Resources, null);
+        Activated += (_, _) => QueueFirewallPrompt();
         SizeChanged += (_, _) => UpdateDashboardLayout();
-        IsVisibleChanged += (_, _) => UpdateConnectionPulse();
+        IsVisibleChanged += (_, _) =>
+        {
+            UpdateConnectionPulse();
+            if (!IsVisible) diagnosticsWindow?.Close();
+        };
         SettingsPanel.IsVisibleChanged += (_, _) => UpdateMonitoringVisibility();
         StateChanged += (_, _) =>
         {
             UpdateConnectionPulse();
             UpdateMonitoringVisibility();
         };
+    }
+
+    private void OpenDiagnostics_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not SettingsViewModel settings) return;
+        settings.ReadDiagnostics.Execute(null);
+        if (diagnosticsWindow is { } existing)
+        {
+            if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return;
+        }
+        var dialog = new ConnectionDiagnosticsWindow { Owner = this, DataContext = settings };
+        diagnosticsWindow = dialog;
+        dialog.Closed += (_, _) => diagnosticsWindow = null;
+        foreach (var resource in Resources.MergedDictionaries) dialog.Resources.MergedDictionaries.Add(resource);
+        foreach (var key in Resources.Keys) dialog.Resources[key] = Resources[key];
+        dialog.Show();
+    }
+
+    private void QueueFirewallPrompt()
+    {
+        if (!IsActive || !IsVisible || DataContext is not SettingsViewModel settings ||
+            settings.FirewallTarget is not { } target || !settings.FirewallRuleMissing || prompted.Contains(target)) return;
+        Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () =>
+        {
+            if (IsActive && IsVisible && settings.FirewallTarget == target && settings.FirewallRuleMissing && !prompted.Contains(target))
+                ShowFirewallPrompt(settings);
+        });
+    }
+
+    private void Firewall_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is SettingsViewModel settings) ShowFirewallPrompt(settings);
+    }
+
+    private void ShowFirewallPrompt(SettingsViewModel settings)
+    {
+        if (showingFirewall || settings.FirewallTarget is not { } target || !settings.CanConfigureFirewall) return;
+        showingFirewall = true;
+        prompted.Add(target);
+        try
+        {
+            var profile = target.Profile switch { 1 => "Domain", 2 => "Private", _ => "Public" };
+            var message = $"Allow phones on your local subnet to reach TapMyPC through Windows Firewall?\n\n" +
+                $"{target.Adapter} · {profile} network\n{target.Address} · TCP port {target.Port}\n\n" +
+                "Yes requests administrator approval for this app. Phones still need to pair. " +
+                "Choose No to skip and set it up later in Configure → Connections.";
+            if (MessageBox.Show(this, message, "TapMyPC · Set up firewall access", MessageBoxButton.YesNo,
+                MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes && settings.FirewallTarget == target &&
+                settings.ConfigureFirewall.CanExecute(null)) settings.ConfigureFirewall.Execute(null);
+        }
+        finally { showingFirewall = false; }
     }
 
     private void UpdateDashboardLayout()
@@ -185,6 +246,11 @@ public partial class MainWindow : Window
 
     private void SettingsChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(SettingsViewModel.CanConfigureFirewall) && sender is SettingsViewModel model)
+        {
+            if (!model.CanConfigureFirewall && model.FirewallTarget is { } covered) prompted.Remove(covered);
+            QueueFirewallPrompt();
+        }
         if (e.PropertyName == nameof(SettingsViewModel.HasConnectedClients)) UpdateConnectionPulse();
         // First-time setup generates its QR automatically; keep it discoverable in the new layout.
         if (e.PropertyName == nameof(SettingsViewModel.HasPairingQr) && DataContext is SettingsViewModel { HasPairingQr: true })

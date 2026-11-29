@@ -34,7 +34,7 @@ public static class ApiHost
     }
 
     public static async Task<WebApplication> StartAsync(IPAddress address, int port, X509Certificate2 certificate,
-        IDeviceController device, PairingService pairing, PowerScheduler scheduler, CancellationToken cancellationToken = default, IBluetoothController? bluetooth = null, IAudioOutputController? outputs = null, ShortcutCatalog? shortcuts = null, IMonitorController? monitors = null, Func<BluetoothConnectionInfo?>? bluetoothConnection = null, RemoteTransport transport = RemoteTransport.WiFi, Func<TapMyPC.Core.Networking.NetworkConnectionInfo?>? networkConnection = null, IMonitoringSource? monitoring = null, int? remoteDesktopPort = null, Func<int>? remoteDesktopRevision = null, IRemoteDesktopAudioSource? remoteDesktopAudio = null, WakeOnLanRelay? wakeRelay = null)
+        IDeviceController device, PairingService pairing, PowerScheduler scheduler, CancellationToken cancellationToken = default, IBluetoothController? bluetooth = null, IAudioOutputController? outputs = null, ShortcutCatalog? shortcuts = null, IMonitorController? monitors = null, Func<BluetoothConnectionInfo?>? bluetoothConnection = null, RemoteTransport transport = RemoteTransport.WiFi, Func<TapMyPC.Core.Networking.NetworkConnectionInfo?>? networkConnection = null, IMonitoringSource? monitoring = null, int? remoteDesktopPort = null, Func<int>? remoteDesktopRevision = null, IRemoteDesktopAudioSource? remoteDesktopAudio = null, WakeOnLanRelay? wakeRelay = null, Func<bool>? allowRequest = null, Action<string, int, string, string, long>? connectionResult = null)
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [], ApplicationName = typeof(ApiHost).Assembly.FullName });
         builder.Logging.ClearProviders();
@@ -48,9 +48,21 @@ public static class ApiHost
         builder.Services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = 429;
+            options.OnRejected = async (context, cancellation) =>
+            {
+                if (context.HttpContext.Request.Path.Value is "/api/v1/pair" or "/api/v1/pair/qr")
+                    await context.HttpContext.Response.WriteAsJsonAsync(
+                        new { error = "Too many pairing requests. Wait one minute and try again." }, cancellation);
+            };
             options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
-                RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ =>
-                    new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+            {
+                var enrollment = context.Request.Path.Value is "/api/v1/pair" or "/api/v1/pair/qr";
+                var key = (enrollment ? "pairing:" : "commands:") + (context.Connection.RemoteIpAddress?.ToString() ?? "unknown");
+                return RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = enrollment ? 10 : 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0
+                });
+            });
         });
         var app = builder.Build();
         var commands = new RemoteCommands(device, scheduler.Activity);
@@ -58,6 +70,20 @@ public static class ApiHost
         var desktopPort = transport == RemoteTransport.Bluetooth ? null : remoteDesktopPort;
         app.Use(async (context, next) =>
         {
+            if (context.Request.Path.Value is "/api/v1/pair" or "/api/v1/pair/qr" or "/api/v1/status")
+            {
+                var operation = context.Request.Path == "/api/v1/status" ? "Status" : "Pairing";
+                var supplied = context.Request.Headers["X-TapMyPC-Request-Id"].ToString();
+                var requestId = Guid.TryParseExact(supplied, "N", out var parsed) ? parsed.ToString("N") : Guid.NewGuid().ToString("N");
+                var source = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                context.Response.Headers["X-TapMyPC-Request-Id"] = requestId;
+                context.Response.OnCompleted(() =>
+                {
+                    connectionResult?.Invoke(operation, context.Response.StatusCode, requestId, source, timer.ElapsedMilliseconds);
+                    return Task.CompletedTask;
+                });
+            }
             context.Response.Headers.CacheControl = "no-store";
             context.Response.Headers["X-Content-Type-Options"] = "nosniff";
             context.Response.Headers["Referrer-Policy"] = "no-referrer";
@@ -87,6 +113,7 @@ public static class ApiHost
         app.UseRateLimiter();
         app.Use(async (context, next) =>
         {
+            if (allowRequest is not null && !allowRequest()) { context.Response.StatusCode = 403; return; }
             if (context.Request.Path.StartsWithSegments("/api") && context.Request.Path != "/api/v1/pair" && context.Request.Path != "/api/v1/pair/qr")
             {
                 var auth = context.Request.Headers.Authorization.ToString();
@@ -118,9 +145,9 @@ public static class ApiHost
             });
         }
         app.MapPost("/api/v1/pair", (PairRequest request) =>
-            Results.Ok(new { token = pairing.Pair(request.Code ?? "", request.Name ?? "") }));
+            Results.Ok(new { token = pairing.Pair(request.Code ?? "", request.Name ?? ""), networkConnection = networkConnection?.Invoke() }));
         app.MapPost("/api/v1/pair/qr", (QrPairRequest request) =>
-            Results.Ok(new { token = pairing.PairQr(request.Secret ?? "", request.Name ?? "") }));
+            Results.Ok(new { token = pairing.PairQr(request.Secret ?? "", request.Name ?? ""), networkConnection = networkConnection?.Invoke() }));
         app.MapGet("/api/v1/status", async (HttpContext context) =>
         {
             var capabilities = device.Capabilities;

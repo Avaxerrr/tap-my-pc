@@ -10,6 +10,8 @@ import 'package:tapmypc_mobile/main.dart';
 import 'package:tapmypc_mobile/ui/app_theme.dart';
 import 'package:tapmypc_mobile/ui/remote_dashboard.dart';
 import 'package:tapmypc_mobile/ui/widgets.dart';
+import 'package:tapmypc_mobile/ui/connection_diagnostics_tile.dart';
+import 'package:tapmypc_mobile/connection_diagnostics.dart';
 
 const home = PcProfile(
   'Home desktop',
@@ -530,6 +532,74 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'Diagnostics shows active logging immediately and permits early stop',
+    (tester) async {
+      ConnectionDiagnostics.until = null;
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: ConnectionDiagnosticsTile())),
+      );
+      await tester.tap(find.text('Advanced'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Connection diagnostics'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Verbose logging'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Active until'), findsOneWidget);
+      expect(ConnectionDiagnostics.verbose, isTrue);
+      ConnectionDiagnostics.record(
+        'Live test',
+        'Arrived without pressing Refresh',
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        find.textContaining('Arrived without pressing Refresh'),
+        findsOneWidget,
+      );
+      expect(find.text('Live · updates every second'), findsOneWidget);
+      await tester.tap(find.byTooltip('Clear logs'));
+      await tester.pumpAndSettle();
+      expect(find.text('No connection events recorded.'), findsOneWidget);
+      expect(ConnectionDiagnostics.verbose, isTrue);
+      expect(find.textContaining('Logs cleared.'), findsOneWidget);
+      await tester.tap(find.text('Verbose logging'));
+      await tester.pumpAndSettle();
+      expect(ConnectionDiagnostics.verbose, isFalse);
+      expect(find.textContaining('Active until'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('Local adapter badges use the reported PC interface', (
+    tester,
+  ) async {
+    for (final kind in ['wifi', 'ethernet']) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatusBadge(
+              text: 'Connected',
+              statusIcon: Icons.link,
+              transport: 'Local network',
+              localAdapterKind: kind,
+            ),
+          ),
+        ),
+      );
+      expect(
+        find.text(kind == 'wifi' ? 'PC · Wi-Fi' : 'PC · Ethernet'),
+        findsOneWidget,
+      );
+      if (kind == 'ethernet') {
+        final image = tester.widget<Image>(find.byType(Image));
+        expect(
+          (image.image as AssetImage).assetName,
+          'assets/icons/ethernet.png',
+        );
+      }
+    }
+  });
+
   testWidgets('Connection badge icons and labels use the neutral foreground', (
     tester,
   ) async {
@@ -537,10 +607,10 @@ void main() {
     for (final (transport, label, background, border, icon) in [
       (
         'Local network',
-        'Wi-Fi',
+        'Local network',
         const Color(0xff182c24),
         const Color(0xff365647),
-        Icons.wifi,
+        Icons.lan_outlined,
       ),
       (
         'Tailscale',
