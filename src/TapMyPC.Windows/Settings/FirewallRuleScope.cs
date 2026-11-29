@@ -5,7 +5,7 @@ namespace TapMyPC.Windows.Settings;
 // Immutable scope data permits rule matching without modifying Windows Firewall.
 public sealed record FirewallRuleScope(bool Enabled, int Direction, int Action, int Profiles, int Protocol,
     string Program, string Service, string InterfaceTypes, string[] Interfaces,
-    string LocalAddresses, string RemoteAddresses, string LocalPorts, string RemotePorts)
+    string LocalAddresses, string RemoteAddresses, string LocalPorts, string RemotePorts, bool EdgeTraversal = false)
 {
     public bool AppliesToListener(string program, string adapter, string address, int port, int profile)
     {

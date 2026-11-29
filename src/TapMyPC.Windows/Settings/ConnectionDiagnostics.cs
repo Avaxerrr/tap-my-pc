@@ -46,6 +46,17 @@ public sealed class ConnectionDiagnostics(string directory)
         }
     }
 
+    // Export only structured fields; free-form errors, addresses and names stay in the local full log.
+    public string EventSummary()
+    {
+        var pattern = new System.Text.RegularExpressions.Regex(
+            @"^(?<time>\d{4}-\d{2}-\d{2}T[0-9:.]+\+00:00) (?<route>WiFi|Tailscale|Bluetooth) (?<operation>Status|Pairing) HTTP (?<status>[0-9]{3}) request=(?<id>[0-9a-f]{32}) (?:from=[^\r\n ]+ listener=[^\r\n ]+|via=RFCOMM) elapsedMs=(?<elapsed>[0-9]+)$");
+        var rows = Report().Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => pattern.Match(line)).Where(match => match.Success)
+            .Select(m => $"{m.Groups["time"].Value} {m.Groups["route"].Value} {m.Groups["operation"].Value} HTTP {m.Groups["status"].Value} request={m.Groups["id"].Value} elapsedMs={m.Groups["elapsed"].Value}");
+        return "Connection event summary. Addresses, names and free-form details omitted." + Environment.NewLine + string.Join(Environment.NewLine, rows);
+    }
+
     public string Report()
     {
         lock (gate) return string.Concat(new[] { path + ".previous", path }

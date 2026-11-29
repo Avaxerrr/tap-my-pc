@@ -90,7 +90,7 @@ public sealed class PairingService
 
     private string Redeem(string supplied, string name, bool qr)
     {
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 60) throw new ArgumentException("Device name must be 1–60 characters.");
+        if (!IsValidName(name)) throw new ArgumentException("Device name must be 1–60 characters without control characters.");
         lock (gate)
         {
             if (!IsPairingOpen) throw new UnauthorizedAccessException("Open a new pairing window on the PC.");

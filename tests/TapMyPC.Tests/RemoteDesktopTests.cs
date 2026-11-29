@@ -144,9 +144,13 @@ public sealed class RemoteDesktopTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AudioRequiresSeparatePermissionAndStopsWithItsPermissionOrViewer(bool revokeAudio)
+    [InlineData("audio")]
+    [InlineData("viewer-close")]
+    [InlineData("pairing")]
+    [InlineData("all-pairings")]
+    [InlineData("desktop-permission")]
+    [InlineData("listener-stop")]
+    public async Task AudioAndViewerStopAtTheirRevocationBoundary(string revocation)
     {
         using var timer = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var phone = Pair("Phone");
@@ -186,11 +190,18 @@ public sealed class RemoteDesktopTests : IAsyncLifetime
         Assert.Equal(FakeAudio.Frame, buffer[..packet.Count]);
         await RejectAsync(app, phone.Token, HttpStatusCode.Conflict, timer.Token, forAudio: true);
 
-        if (revokeAudio) pairing.SetRemoteDesktopAudioAccess(phone.Id, false);
-        else await viewer.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, timer.Token);
+        switch (revocation)
+        {
+            case "audio": pairing.SetRemoteDesktopAudioAccess(phone.Id, false); break;
+            case "pairing": pairing.Revoke(phone.Id); break;
+            case "all-pairings": pairing.RevokeAll(); break;
+            case "desktop-permission": pairing.SetRemoteDesktopAccess(phone.Id, false); break;
+            case "listener-stop": await app.StopAsync(timer.Token); break;
+            default: await viewer.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, timer.Token); break;
+        }
         await audio.Stopped.Task.WaitAsync(timer.Token);
 
-        if (revokeAudio)
+        if (revocation == "audio")
         {
             await RejectAsync(app, phone.Token, HttpStatusCode.Forbidden, timer.Token, forAudio: true);
             await vncStream.WriteAsync(new byte[] { 0, 0, 0, 0 }, timer.Token);
@@ -198,17 +209,115 @@ public sealed class RemoteDesktopTests : IAsyncLifetime
             Assert.Equal(WebSocketMessageType.Binary, screen.MessageType);
             Assert.Equal(4, screen.Count);
         }
+        else
+        {
+            Assert.Equal(0, await vncStream.ReadAsync(buffer, timer.Token));
+            Assert.Null(pairing.RemoteDesktopViewer);
+            if (revocation is "pairing" or "all-pairings")
+            {
+                Assert.False(pairing.Authorize(phone.Token));
+                await RejectAsync(app, phone.Token, HttpStatusCode.Unauthorized, timer.Token);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(RemoteTransport.WiFi, false)]
+    [InlineData(RemoteTransport.WiFi, true)]
+    [InlineData(RemoteTransport.Tailscale, false)]
+    [InlineData(RemoteTransport.Tailscale, true)]
+    public async Task RevocationStopsScreenAndAudioWhenTheViewerDoesNotRead(RemoteTransport route, bool revokePairing)
+    {
+        using var timer = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await using var activeHost = await StartHostAsync(route);
+        var phone = Pair("Slow viewer");
+        pairing.SetRemoteDesktopAccess(phone.Id, true);
+        pairing.SetRemoteDesktopAudioAccess(phone.Id, true);
+        using var viewer = CreateSocket(phone.Token, viewerStatus: true);
+        var connect = viewer.ConnectAsync(DesktopUri(activeHost), timer.Token);
+        using var vnc = await backend.AcceptTcpClientAsync(timer.Token);
+        var stream = vnc.GetStream();
+        await stream.WriteAsync("RFB 003.008\n"u8.ToArray(), timer.Token);
+        await connect;
+        await viewer.ReceiveAsync(new byte[16], timer.Token);
+        await viewer.SendAsync("viewer-ready"u8.ToArray(), WebSocketMessageType.Text, true, timer.Token);
+        while (pairing.RemoteDesktopViewer is null) await Task.Delay(10, timer.Token);
+        audio.Burst = true;
+        using var listening = CreateSocket(phone.Token, forAudio: true);
+        await listening.ConnectAsync(DesktopUri(activeHost, forAudio: true), timer.Token);
+        using var senderStop = CancellationTokenSource.CreateLinkedTokenSource(timer.Token);
+        var screenWrites = 0;
+        var screenSender = Task.Run(async () =>
+        {
+            var data = new byte[32768];
+            try
+            {
+                while (true)
+                {
+                    await stream.WriteAsync(data, senderStop.Token);
+                    if (Interlocked.Increment(ref screenWrites) > 8192)
+                        throw new InvalidOperationException("The fixture exceeded its bounded screen traffic allowance.");
+                }
+            }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { }
+        }, timer.Token);
+        try
+        {
+            // Neither WebSocket is read after startup. Wait until both send paths stop making progress.
+            await WaitForBackpressure(() => audio.Produced, timer.Token);
+            await WaitForBackpressure(() => Volatile.Read(ref screenWrites), timer.Token);
+            if (revokePairing) pairing.Revoke(phone.Id);
+            else pairing.SetRemoteDesktopAccess(phone.Id, false);
+            await Task.WhenAll(audio.Stopped.Task, screenSender)
+                .WaitAsync(TimeSpan.FromSeconds(2), timer.Token);
+            Assert.Null(pairing.RemoteDesktopViewer);
+            if (revokePairing) Assert.False(pairing.Authorize(phone.Token));
+            else Assert.True(pairing.Authorize(phone.Token));
+        }
+        finally
+        {
+            await senderStop.CancelAsync();
+            viewer.Abort(); listening.Abort();
+            await screenSender.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+        }
+    }
+
+    private static async Task WaitForBackpressure(Func<int> progress, CancellationToken stop)
+    {
+        var previous = progress();
+        var stable = 0;
+        while (stable < 3)
+        {
+            await Task.Delay(100, stop);
+            var current = progress();
+            stable = current > 0 && current == previous ? stable + 1 : 0;
+            previous = current;
+        }
     }
 
     private sealed class FakeAudio : IRemoteDesktopAudioSource
     {
         public static readonly byte[] Frame = [0xf8, 0xff, 0xfe];
+        public bool Burst { get; set; }
+        private int produced;
+        public int Produced => Volatile.Read(ref produced);
         public TaskCompletionSource Stopped { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public async IAsyncEnumerable<ReadOnlyMemory<byte>> CaptureAsync([EnumeratorCancellation] CancellationToken stop)
         {
             try
             {
+                if (Burst)
+                {
+                    var frame = new byte[1275];
+                    while (true)
+                    {
+                        stop.ThrowIfCancellationRequested();
+                        if (Interlocked.Increment(ref produced) > 20000)
+                            throw new InvalidOperationException("The fixture exceeded its bounded audio traffic allowance.");
+                        yield return frame;
+                    }
+                }
                 yield return Frame;
                 await Task.Delay(Timeout.Infinite, stop);
             }

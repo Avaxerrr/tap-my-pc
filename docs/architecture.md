@@ -72,7 +72,7 @@ ShortcutCatalog owns the locally approved list. Only the PC settings UI can add/
 - Flutter implements its own UI and API client while reusing the server behavior and protocol. A documented command contract, not a shared programming language, provides compatibility.
 - Bluetooth is a byte transport adapter for the existing HTTPS API. Keep feature handlers independent of transport; do not duplicate commands or add a speculative transport framework.
 
-Implemented routes and DTOs are documented in [API contract](api.md). The web remote polls status every two seconds while visible. It stores a bearer token locally; the PC persists only its hash and client metadata. Pairing uses a locally generated, single-use six-digit code that expires after five minutes or five incorrect attempts. Remote clients cannot generate pairing codes.
+Implemented routes and DTOs are documented in [API contract](api.md). The web remote polls status every two seconds while visible. It uses a Secure, HttpOnly, SameSite=Strict cookie; existing localStorage credentials migrate through an authenticated same-origin endpoint. Native clients retain pinned bearer authentication. The PC persists only credential hashes and client metadata. Pairing uses a locally generated, single-use six-digit code that expires after five minutes or five incorrect attempts. Remote clients cannot generate pairing codes.
 
 ## Local-network access
 
@@ -163,3 +163,12 @@ Automatic keeps polling a working Tailscale or Bluetooth client while one separa
 ### Firewall evidence correction in Windows 0.19.14
 
 A positive allowance result now requires an applicable rule with the matching desktop executable. The legacy COM view can expose unrelated packaged-app rules with no executable path; such entries cannot establish TapMyPC coverage and no longer suppress its setup prompt. This is deliberately conservative: generic global rules or unsupported forms may provide actual access without being counted as positive app-specific evidence. The status describes recognized rules, while real phone requests establish reachability. Potential Block rules are still reported conservatively.
+
+## Security review hardening
+
+Windows 0.19.15 bounds each API host to 64 ordinary connections and four upgrades, with finite TLS/header/idle timeouts, bounded headers and HTTP/2 concurrency. Resource limits apply before API authentication where possible; the shared core independently limits viewer/audio sessions. Browser cookie requests require an explicit browser header and same-origin Origin for mutations; Host validation includes the port. Cookie names include the stable identity-key digest and port, while actual browser cookie scope remains host-wide. Migration retains the credential to survive a lost reply and removes JavaScript storage after success. Manual browser certificate trust still differs from Android's saved pin.
+
+LocalSettings validates persisted security records before use and preserves invalid files for explicit recovery. First-run defaults apply only to absent documents, and existing identity/device state suppresses automatic enrollment when a legacy protection document is absent. Windows-owned rule installation/removal stays in LanFirewall; SettingsViewModel coordinates the current listener target and visible cleanup status. Exact managed rule identity/scope is journaled before elevation. Cleanup is explicit and retryable, and new setup removes obsolete owned scopes. Network changes and exit never silently elevate. Expired Public grants close app access immediately but can leave a Windows allowance awaiting cleanup. Legacy, user-created and modified rules are preserved. ConnectionDiagnostics offers an allowlisted event-summary export without free-form log text.
+
+
+Windows 0.19.16 normalizes null COM service and remote-port fields in the elevated firewall ownership predicate, matching the C# rule reader. The exact production PowerShell predicate is exercised by the linked-source regression test. Framework-dependent deployment requires servicing the machine's Desktop and ASP.NET Core runtimes independently of the SDK used for builds; current validation confirms the running CLR, WPF and Kestrel assemblies use 10.0.15.

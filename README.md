@@ -6,8 +6,12 @@ TapMyPC is a personal remote for a Windows PC. Use the Flutter Android app or th
 
 | Component | Current development version |
 | --- | --- |
-| Windows desktop and API | **0.19.14 (build 54)** |
+| Windows desktop and API | **0.19.16 (build 56)** |
 | Android | **0.19.11 (build 61)** |
+
+Windows 0.19.16 fixes managed firewall cleanup when Windows COM reports an unset service as null. Live Windows validation exposed the mismatch; the production script now normalizes null service/remote-port fields, with a regression test against that exact script. Targeted validation now includes real elevated rule replacement/cleanup, interrupted-journal recovery, physical LAN/Tailscale viewer/audio revocation and stalled-reader cancellation.
+
+Windows 0.19.15 adds bounded listeners, strict security-settings validation, browser HttpOnly-cookie authentication with legacy migration, ownership-tracked firewall cleanup, and a shareable diagnostics event summary. Android remains unchanged; native pinned bearer authentication and command recovery are preserved.
 
 Windows 0.19.14 requires a matching executable for positive firewall allowance evidence. Rules exposed without an executable path, including packaged-app entries, no longer incorrectly suppress TapMyPC’s setup prompt.
 
@@ -96,7 +100,7 @@ dotnet run --project src/TapMyPC.Desktop -c Release
 
 See the [Android build guide](mobile/README.md#development), the [simulator](docs/setup.md#simulator), and the [documentation index](docs/README.md) for setup, architecture, and the API contract.
 
-To package a build from GitHub, open **Actions → Build TapMyPC → Run workflow** and choose Windows, Android, or both. A test run puts the packages under **Artifacts** on the workflow run. Published downloads appear under **Releases**. Extract the Windows ZIP once and open `TapMyPC.exe`. It requires both the .NET 10 Windows Desktop and ASP.NET Core runtimes.
+To package a build from GitHub, open **Actions → Build TapMyPC → Run workflow** and choose Windows, Android, or both. A test run puts the packages under **Artifacts** on the workflow run. Published downloads appear under **Releases**. Extract the Windows ZIP once and open `TapMyPC.exe`. It requires both the .NET 10 Windows Desktop and ASP.NET Core runtimes. Keep both on the latest security patch; this validation used 10.0.15. Updating a development SDK does not update a separately installed app’s shared runtime.
 
 ## License
 

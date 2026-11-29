@@ -4,6 +4,7 @@
 | --- | --- |
 | [Architecture](architecture.md) | Project boundaries, dependencies, communication, and code organization |
 | [Setup](setup.md) | Build, launch, phone connection, certificate/firewall setup, simulator, and limitations |
+| [Connection security](security.md) | Authentication, resource limits, firewall ownership, validation evidence and remaining review limits |
 | [API contract](api.md) | Versioned routes, authentication, payloads, errors, and Flutter integration |
 | [Tailscale remote access](tailscale.md) | Remote access alongside the local listener, Android route selection, and firewall setup |
 | [Bluetooth](bluetooth.md) | Secondary RFCOMM connection, transport selection, authentication, and hardware tests |

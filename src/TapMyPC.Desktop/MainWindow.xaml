@@ -647,6 +647,9 @@
                   <TextBlock Text="{Binding FirewallSummary}" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,8"/>
                   <Button Content="Set up firewall access…" Click="Firewall_Click" HorizontalAlignment="Left"
                     Visibility="{Binding CanConfigureFirewall, Converter={StaticResource BoolVisibility}}"/>
+                  <TextBlock Text="{Binding FirewallCleanupSummary}" Foreground="{DynamicResource TextSecondary}" Margin="0,8,0,4"/>
+                  <Button Content="Remove obsolete app rules…" Command="{Binding CleanupFirewall}" HorizontalAlignment="Left"
+                    Visibility="{Binding CanCleanupFirewall, Converter={StaticResource BoolVisibility}}"/>
                 </StackPanel>
               </Border>
               <TextBlock Text="{Binding BluetoothConnectionSummary}" Foreground="{DynamicResource TextSecondary}" Margin="0,12,0,0"/>

@@ -4,13 +4,26 @@ HTTPS origin: `https://<selected-PC-IPv4>:45831`. JSON uses camelCase property n
 
 ## Authentication and transport
 
-Except for pairing, every `/api` request needs `Authorization: Bearer <token>`. Tokens are 32 cryptographically random bytes encoded as 64 hexadecimal characters. The PC stores SHA-256 hashes, client names/IDs, and creation times; tokens are returned only when pairing. They remain valid until revoked on the PC.
+Native clients authenticate `/api` requests other than pairing with `Authorization: Bearer <token>`. The browser uses the cookie flow below. Tokens are 32 cryptographically random bytes encoded as 64 hexadecimal characters. The PC stores SHA-256 hashes, client names/IDs, and creation times; native tokens are returned only when pairing; browser pairing sets an HttpOnly cookie without returning its credential in JSON. They remain valid until revoked on the PC.
 
 Pairing codes can only be generated locally in WPF. Codes are single-use, last five minutes, and lock after five incorrect attempts. Do not retry pairing or non-idempotent commands automatically.
 
-Browser requests must originate from the same HTTPS origin; no CORS access is granted. Native clients may omit Origin. Host must match the bound address (localhost is also accepted for loopback). Request bodies are limited to 4096 bytes. Rate limit: 120 requests per minute per source IP, shared by assets and API calls. There are no credential-bearing query parameters.
+Browser requests must originate from the same HTTPS origin; no CORS access is granted. Native clients may omit Origin. Host must match the bound address and listener port (localhost is also accepted for loopback). Request bodies are limited to 4096 bytes. Rate limit: 120 requests per minute per source IP, shared by assets and API calls. There are no credential-bearing query parameters.
 
-Successful authenticated requests also refresh a transient desktop presence indicator for the corresponding paired client. Presence expires after ten seconds without activity and is cleared on revocation or desktop listener stop. Pairing alone and rejected authentication do not count. Native availability probes and browser traffic count as activity; this does not indicate a permanent connection or which PC is selected. No additional request/header, endpoint, persisted credential field, or status payload change is required.
+Browser authentication routes added in Windows 0.19.15:
+
+| Method | Route | Behavior |
+| --- | --- | --- |
+| POST | `/api/v1/browser/pair` | Redeems the same single-use code/name, sets the cookie, returns `{paired:true}` without a token |
+| POST | `/api/v1/browser/session` | Requires an existing valid bearer token; migrates it to the cookie while retaining pairing/permissions |
+| GET | `/api/v1/browser/session` | Checks the current session, returning `{paired:true}` when authenticated |
+| DELETE | `/api/v1/browser/session` | Clears this browser cookie; server-side pairing remains until local revocation |
+
+Cookie authentication requires `X-TapMyPC-Browser: 1` on every request and an exact same-origin `Origin` on mutations. Browser pair/session mutations also require those headers. No CORS access is granted. Explicit bearer headers take precedence and invalid bearers never fall back to an ambient cookie. New cookies use `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/`, the `__Host-` prefix, no Domain, and a one-year maximum age. Their names include a PC identity-key digest and listener port. Browsers scope cookies by host rather than port, so this naming prevents accidental app use across listeners but does not provide port isolation. Certificate exceptions still require independent manual verification. Existing storage migration deletes the historical localStorage values only after successful migration or definitive rejection; network failure preserves the migration source. The credential itself is retained so a lost response cannot invalidate the saved pairing. Local revocation rejects both authentication forms.
+
+Each host has at most 64 ordinary TCP connections and four upgraded connections, 8 KiB total request headers, 32 headers, 2 KiB request lines, and 16 concurrent HTTP/2 streams per connection. LAN and Tailscale TLS handshakes time out after ten seconds; Bluetooth allows twenty seconds. Headers time out after thirty seconds; idle HTTP connections close after thirty seconds. Existing minimum body data rates remain enabled. At most three hosts run, so ordinary connection caps aggregate to 192. Core still permits only one viewer plus one attached audio stream across hosts. These bounds limit resource use; filling the slots or repeatedly attempting handshakes can still deny service. They are not a DDoS guarantee. Pairing paths, including browser pairing, share the separate ten-per-minute per-IP enrollment allowance and the persisted invitation budget.
+
+Successful authenticated requests also refresh a transient desktop presence indicator for the corresponding paired client. Presence expires after ten seconds without activity and is cleared on revocation or desktop listener stop. Pairing alone and rejected authentication do not count. Native availability probes and browser traffic count as activity; this does not indicate a permanent connection or which PC is selected.
 
 ## Routes
 

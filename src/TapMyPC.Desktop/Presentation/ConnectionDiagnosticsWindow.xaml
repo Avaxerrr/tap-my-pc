@@ -8,10 +8,12 @@
  <StackPanel>
  <TextBlock Text="{Binding DiagnosticConnectionSummary}" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,10"/>
  <TextBlock Text="If the PC shows no matching request, traffic may have failed before reaching it. Router or guest Wi-Fi isolation can block communication between devices. Check the address, firewall and VPN too; logs alone may not identify the cause." FontSize="11" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,12"/>
+ <TextBlock Text="Full logs include network addresses, adapter names and local error details. Use the event summary when sharing request IDs." FontSize="11" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,8"/>
  <TextBlock Text="{Binding VerboseStatus}" Foreground="{DynamicResource AccentText}" FontWeight="SemiBold"/>
  <Button Content="{Binding VerboseAction}" Command="{Binding EnableVerbose}" HorizontalAlignment="Left" Margin="0,8,0,12"/>
  <WrapPanel Margin="0,0,0,8"><Button Content="Refresh" Command="{Binding ReadDiagnostics}" Margin="0,0,8,0"/>
- <Button Content="Copy log" Command="{Binding CopyDiagnostics}" Margin="0,0,8,0"/>
+ <Button Content="Copy event summary" Command="{Binding CopyDiagnosticSummary}" Margin="0,0,8,0"/>
+ <Button Content="Copy full log" Command="{Binding CopyDiagnostics}" Margin="0,0,8,0"/>
  <Button Content="Clear logs" Command="{Binding ClearDiagnostics}" ToolTip="Remove saved diagnostic history on this PC. Verbose logging stays active."/></WrapPanel>
  <TextBlock x:Name="LiveStatus" Text="Live · updates every second" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,6"/>
  <TextBlock Text="{Binding DiagnosticsFeedback}" Foreground="{DynamicResource AccentText}"/></StackPanel>

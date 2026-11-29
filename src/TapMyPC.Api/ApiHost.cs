@@ -41,7 +41,18 @@ public static class ApiHost
         builder.WebHost.ConfigureKestrel(options =>
         {
             options.AddServerHeader = false;
+            // Each route owns one host; at most three hosts run (LAN, Tailscale, Bluetooth).
+            options.Limits.MaxConcurrentConnections = 64;
+            options.Limits.MaxConcurrentUpgradedConnections = 4;
             options.Limits.MaxRequestBodySize = 4096;
+            options.Limits.MaxRequestHeadersTotalSize = 8192;
+            options.Limits.MaxRequestHeaderCount = 32;
+            options.Limits.MaxRequestLineSize = 2048;
+            options.Limits.Http2.MaxStreamsPerConnection = 16;
+            options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(30);
+            options.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(30);
+            options.ConfigureHttpsDefaults(https => https.HandshakeTimeout = TimeSpan.FromSeconds(
+                transport == RemoteTransport.Bluetooth ? 20 : 10));
             options.Listen(address, port, listener => listener.UseHttps(certificate));
         });
         builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false)));
@@ -56,7 +67,7 @@ public static class ApiHost
             };
             options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
             {
-                var enrollment = context.Request.Path.Value is "/api/v1/pair" or "/api/v1/pair/qr";
+                var enrollment = context.Request.Path.Value is "/api/v1/pair" or "/api/v1/pair/qr" or "/api/v1/browser/pair";
                 var key = (enrollment ? "pairing:" : "commands:") + (context.Connection.RemoteIpAddress?.ToString() ?? "unknown");
                 return RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
                 {
@@ -65,12 +76,13 @@ public static class ApiHost
             });
         });
         var app = builder.Build();
+        var browser = new BrowserAuthentication(certificate);
         var commands = new RemoteCommands(device, scheduler.Activity);
         var lanWake = transport == RemoteTransport.Bluetooth ? null : wakeRelay;
         var desktopPort = transport == RemoteTransport.Bluetooth ? null : remoteDesktopPort;
         app.Use(async (context, next) =>
         {
-            if (context.Request.Path.Value is "/api/v1/pair" or "/api/v1/pair/qr" or "/api/v1/status")
+            if (context.Request.Path.Value is "/api/v1/pair" or "/api/v1/pair/qr" or "/api/v1/browser/pair" or "/api/v1/status")
             {
                 var operation = context.Request.Path == "/api/v1/status" ? "Status" : "Pairing";
                 var supplied = context.Request.Headers["X-TapMyPC-Request-Id"].ToString();
@@ -90,7 +102,8 @@ public static class ApiHost
             context.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'";
             // Prevent cross-site browser requests and DNS-rebinding Host values. Native clients can omit Origin.
             var host = context.Request.Host.Host;
-            if (host != address.ToString() && !(IPAddress.IsLoopback(address) && host == "localhost"))
+            if ((host != address.ToString() && !(IPAddress.IsLoopback(address) && host == "localhost")) ||
+                (context.Request.Host.Port ?? 443) != context.Connection.LocalPort)
             { context.Response.StatusCode = 400; return; }
             var origin = context.Request.Headers.Origin.ToString();
             if (origin.Length > 0 && origin != $"https://{context.Request.Host}")
@@ -114,16 +127,21 @@ public static class ApiHost
         app.Use(async (context, next) =>
         {
             if (allowRequest is not null && !allowRequest()) { context.Response.StatusCode = 403; return; }
-            if (context.Request.Path.StartsWithSegments("/api") && context.Request.Path != "/api/v1/pair" && context.Request.Path != "/api/v1/pair/qr")
+            if (context.Request.Path.StartsWithSegments("/api") && context.Request.Path != "/api/v1/pair" && context.Request.Path != "/api/v1/pair/qr" && context.Request.Path != "/api/v1/browser/pair")
             {
                 var auth = context.Request.Headers.Authorization.ToString();
-                if (!auth.StartsWith("Bearer ", StringComparison.Ordinal) ||
-                    pairing.Authenticate(auth[7..], transport, ReadDeviceName(context.Request.Headers["X-TapMyPC-Device-Name"].ToString())) is not { } clientId)
+                // Explicit bearer credentials take precedence; never fall back to a cookie on a bad bearer.
+                var credential = auth.Length > 0
+                    ? auth.StartsWith("Bearer ", StringComparison.Ordinal) ? auth[7..] : null
+                    : browser.Read(context);
+                if (credential is null ||
+                    pairing.Authenticate(credential, transport, ReadDeviceName(context.Request.Headers["X-TapMyPC-Device-Name"].ToString())) is not { } clientId)
                 { context.Response.StatusCode = 401; await context.Response.WriteAsJsonAsync(new { error = "Pair this device with the PC." }); return; }
                 context.Items[ClientIdKey] = clientId;
             }
             await next();
         });
+        browser.Map(app, pairing);
         if (desktopPort is { } remotePort)
         {
             app.UseWebSockets();

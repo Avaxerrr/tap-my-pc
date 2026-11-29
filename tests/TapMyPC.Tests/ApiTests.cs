@@ -16,7 +16,7 @@ using TapMyPC.Core.Timers;
 
 namespace TapMyPC.Tests;
 
-public sealed class ApiTests : IAsyncLifetime
+public sealed partial class ApiTests : IAsyncLifetime
 {
     private readonly FakeDevice device = new();
     private readonly FakeBluetooth bluetooth = new();

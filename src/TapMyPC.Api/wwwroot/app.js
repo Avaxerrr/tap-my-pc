@@ -1,9 +1,13 @@
 'use strict';
 const $ = id => document.getElementById(id);
-// Migrate the browser credential without requiring an already paired phone to pair again.
-let token = localStorage.getItem('tapMyPcToken') || localStorage.getItem('pcRemoteToken') || '';
-if (token) localStorage.setItem('tapMyPcToken', token);
-localStorage.removeItem('pcRemoteToken');
+// Only legacy migration reads a bearer credential. New sessions use an HttpOnly cookie.
+let legacyCredential = '';
+try { legacyCredential = localStorage.getItem('tapMyPcToken') || localStorage.getItem('pcRemoteToken') || ''; } catch { }
+let session = 0, sessionCounter = 0, sessionChecked = false, restoringSession = null;
+function forgetLegacyCredential() {
+  legacyCredential = '';
+  try { localStorage.removeItem('tapMyPcToken'); localStorage.removeItem('pcRemoteToken'); } catch { }
+}
 let state = null, busy = false, connected = false, refreshPromise = null;
 let controlsPromise = null, controlsLoading = false;
 let toastTimer, lastSequence = null, pendingDueAt = null, clockOffset = 0;
@@ -46,19 +50,19 @@ function setConnected(value) {
   }
 }
 
-async function api(path, method = 'GET', body) {
-  const requestToken = token;
+async function api(path, method = 'GET', body, migrationCredential) {
+  const requestSession = session;
   const response = await fetch('/api/v1' + path, {
     method, cache: 'no-store',
-    headers: { ...(requestToken ? { Authorization: 'Bearer ' + requestToken } : {}), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    credentials: 'same-origin',
+    headers: { 'X-TapMyPC-Browser': '1', ...(migrationCredential ? { Authorization: 'Bearer ' + migrationCredential } : {}), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(8000)
   });
   let result = {};
   try { result = await response.json(); } catch { /* HTTP status remains authoritative. */ }
   if (!response.ok) {
-    if (response.status === 401 && path !== '/pair' && requestToken && token === requestToken) {
-      localStorage.removeItem('tapMyPcToken');
-      token = '';
+    if (response.status === 401 && path !== '/browser/pair' && requestSession && session === requestSession) {
+      session = 0;
       state = null;
       lastSequence = null;
       renderPairing();
@@ -71,10 +75,10 @@ async function api(path, method = 'GET', body) {
 }
 
 function renderPairing() {
-  $('pairing').hidden = !!token;
-  $('remote').hidden = !token;
-  $('test-paired').hidden = !token;
-  if (!token) {
+  $('pairing').hidden = !!session;
+  $('remote').hidden = !session;
+  $('test-paired').hidden = !session;
+  if (!session) {
     setConnected(false);
     pendingDueAt = null;
     lastStatsSample = '';
@@ -120,21 +124,21 @@ function connectionFailure(error) {
 }
 
 async function checkConnection() {
-  if (token && busy) return;
+  if (session && busy) return;
   const button = $('test-connection');
   button.disabled = true;
   renderTestStatus('Checking…');
   const started = performance.now();
   try {
-    if (token) {
+    if (session) {
       await refresh(true);
     } else {
       try { await api('/status'); }
       catch (error) { if (error.status !== 401) throw error; }
-      if (!token) renderTestStatus('Reached the API in ' + Math.round(performance.now() - started) + ' ms. Pair to read PC status.');
+      if (!session) renderTestStatus('Reached the API in ' + Math.round(performance.now() - started) + ' ms. Pair to read PC status.');
     }
   } catch (error) {
-    if (!token) renderTestStatus(connectionFailure(error), true);
+    if (!session) renderTestStatus(connectionFailure(error), true);
   } finally {
     button.disabled = false;
   }
@@ -147,10 +151,10 @@ async function readStats() {
   if (!connected || busy || readingStats || !$('stats-panel').open || document.hidden) return;
   readingStats = true;
   $('refresh-stats').disabled = true;
-  const requestToken = token;
+  const requestSession = session;
   try {
     const { snapshot, stale } = await api('/monitoring');
-    if (token !== requestToken) return;
+    if (session !== requestSession) return;
     const metrics = snapshot?.metrics?.filter(metric => metric.available) || [];
     if (!metrics.length) {
       $('stats-list').replaceChildren();
@@ -165,7 +169,7 @@ async function readStats() {
       element('dt', metric.label), element('dd', String(metric.value ?? '—'))
     ]));
   } catch (error) {
-    if (token === requestToken) {
+    if (session === requestSession) {
       $('stats-message').textContent = connectionFailure(error) + (lastStatsSample ? ' Last sample · ' + lastStatsSample : '');
     }
   } finally {
@@ -192,7 +196,7 @@ function renderAudio(audio) {
 }
 
 function renderCountdown() {
-  if (!state?.scheduler.pending || !pendingDueAt || !token) return;
+  if (!state?.scheduler.pending || !pendingDueAt || !session) return;
   const seconds = Math.max(0, Math.ceil((pendingDueAt - (Date.now() + clockOffset)) / 1000));
   const action = state.scheduler.pending.action;
   const remaining = Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's';
@@ -202,15 +206,16 @@ function renderCountdown() {
 }
 
 async function refresh(force = false) {
-  if (!token || busy || (!force && document.hidden)) return;
+  if (!session && !sessionChecked) return restoreSession();
+  if (!session || busy || (!force && document.hidden)) return;
   if (refreshPromise) return refreshPromise;
   refreshPromise = (async () => {
     try {
       const wasConnected = connected;
       const started = performance.now();
-      const requestToken = token;
+      const requestSession = session;
       const snapshot = await api('/status');
-      if (requestToken !== token) return;
+      if (requestSession !== session) return;
       state = snapshot;
       renderTestDetails(state);
       renderTestStatus('Connected · ' + Math.round(performance.now() - started) + ' ms');
@@ -238,7 +243,7 @@ async function refresh(force = false) {
     } catch (error) {
       setConnected(false);
       renderTestStatus(connectionFailure(error), true);
-      if (token) $('stats-message').textContent = lastStatsSample ? 'PC offline · Last sample ' + lastStatsSample : 'PC offline';
+      if (session) $('stats-message').textContent = lastStatsSample ? 'PC offline · Last sample ' + lastStatsSample : 'PC offline';
       const power = state?.scheduler.pending;
       notice(power ? 'PC disconnected. The scheduled ' + power.action.toLowerCase() + ' may have started. Check whether it reconnects after wake.' : connectionFailure(error), 'error');
     } finally { refreshPromise = null; }
@@ -256,7 +261,7 @@ async function command(path, method, body, pendingMessage, button) {
   try {
     if (refreshPromise) await refreshPromise;
     if (controlsPromise) await controlsPromise;
-    if (!token) throw new Error('Pair this phone again before sending commands.');
+    if (!session) throw new Error('Pair this phone again before sending commands.');
     const result = await api(path, method, body);
     const feedback = result.feedback;
     if (feedback?.audio) { if (state) state.audio = feedback.audio; renderAudio(feedback.audio); }
@@ -290,9 +295,9 @@ $('pair-form').addEventListener('submit', async event => {
   button.disabled = true;
   notice('Connecting to your PC…', 'running');
   try {
-    const result = await api('/pair', 'POST', { code: $('pair-code').value, name: $('device-name').value });
-    token = result.token;
-    localStorage.setItem('tapMyPcToken', token);
+    const result = await api('/browser/pair', 'POST', { code: $('pair-code').value, name: $('device-name').value });
+    session = ++sessionCounter; sessionChecked = true;
+    forgetLegacyCredential();
     $('pair-code').value = '';
     renderPairing();
     await refresh(true);
@@ -321,12 +326,15 @@ function cancelTimer(event) { if (state?.scheduler.pending) command('/power/' + 
 $('cancel-timer').addEventListener('click', cancelTimer);
 $('cancel-live-action').addEventListener('click', cancelTimer);
 $('dismiss-toast').addEventListener('click', () => { $('action-toast').hidden = true; });
-$('disconnect').addEventListener('click', () => {
+$('disconnect').addEventListener('click', async () => {
   if (busy) return;
-  localStorage.removeItem('tapMyPcToken'); token = ''; state = null; lastSequence = null;
-  renderPairing();
-  renderTestStatus('Ready to check');
-  notice('Connection forgotten in this browser. Revoke it on the PC to invalidate its credential.');
+  try {
+    await api('/browser/session', 'DELETE');
+    forgetLegacyCredential(); session = 0; sessionChecked = true; state = null; lastSequence = null;
+    renderPairing();
+    renderTestStatus('Ready to check');
+    notice('Connection forgotten in this browser. Revoke it on the PC to invalidate its credential.');
+  } catch (error) { notice('Could not forget this connection. Reconnect to the PC and try again. ' + error.message, 'error'); }
 });
 $('test-origin').textContent = location.origin;
 $('test-connection').addEventListener('click', checkConnection);
@@ -339,7 +347,7 @@ $('wake-form').addEventListener('submit', event => {
 });
 updateTimerBounds();
 renderPairing();
-refresh();
+void restoreSession();
 setInterval(refresh, 2000);
 setInterval(renderCountdown, 1000);
 setInterval(readStats, 5000);
@@ -358,15 +366,15 @@ function element(tag, text, className) {
 }
 
 async function refreshControls() {
-  if (!token) return;
+  if (!session) return;
   if (controlsPromise) return controlsPromise;
   controlsLoading = true;
   setConnected(connected);
-  const requestToken = token;
+  const requestSession = session;
   controlsPromise = (async () => {
     try {
       const results = await Promise.allSettled([api('/audio/outputs'), api('/monitors'), api('/shortcuts')]);
-      if (requestToken !== token) return;
+      if (requestSession !== session) return;
       if (results[0].status === 'fulfilled') {
         const outputs = results[0].value;
         const select = $('audio-output');
@@ -440,3 +448,26 @@ function renderMonitors(monitors) {
 }
 $('refresh-devices').addEventListener('click', () => { if (!busy) refreshControls(); });
 $('apply-output').addEventListener('click', event => command('/audio/output', 'PUT', { id: $('audio-output').value }, 'Switching audio output…', event.currentTarget));
+
+async function restoreSession() {
+  if (restoringSession) return restoringSession;
+  restoringSession = (async () => {
+    try {
+      if (legacyCredential) {
+        try { await api('/browser/session', 'POST', {}, legacyCredential); forgetLegacyCredential(); }
+        catch (error) {
+          if (error.status !== 401) throw error;
+          forgetLegacyCredential();
+        }
+      }
+      await api('/browser/session');
+      session = ++sessionCounter; sessionChecked = true;
+      renderPairing();
+      await refresh(true);
+    } catch (error) {
+      if (error.status === 401) sessionChecked = true;
+      else notice(connectionFailure(error), 'error');
+    } finally { restoringSession = null; }
+  })();
+  return restoringSession;
+}

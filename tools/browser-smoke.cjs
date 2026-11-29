@@ -83,17 +83,28 @@ const path = require('node:path');
     assert.equal(await page.locator('#pending').isVisible(), false);
     await page.reload(); await page.locator('#connection.online').waitFor();
     assert.equal(await page.locator('#pairing').isVisible(), false, 'Pairing did not survive reload');
-    await page.evaluate(() => {
-      localStorage.setItem('pcRemoteToken', localStorage.getItem('tapMyPcToken'));
-      localStorage.removeItem('tapMyPcToken');
-    });
-    await page.reload(); await page.locator('#connection.online').waitFor();
-    assert.equal(await page.evaluate(() => !!localStorage.getItem('tapMyPcToken') && localStorage.getItem('pcRemoteToken') === null), true, 'Legacy browser credential did not migrate');
+    const cookie = (await context.cookies()).find(item => item.name.startsWith('__Host-TapMyPC-'));
+    assert.ok(cookie?.secure && cookie?.httpOnly && cookie?.sameSite === 'Strict', 'Browser cookie is not protected');
+    assert.equal(await page.evaluate(() => document.cookie.includes('TapMyPC')), false, 'Cookie is readable by JavaScript');
+    assert.equal(await page.evaluate(() => localStorage.getItem('tapMyPcToken')), null);
+    // Recreate each historical storage key using this simulator-only credential. Never print it.
+    for (const key of ['tapMyPcToken', 'pcRemoteToken']) {
+      await context.clearCookies();
+      await page.evaluate(({ key, value }) => localStorage.setItem(key, value), { key, value: cookie.value });
+      await page.reload(); await page.locator('#connection.online').waitFor();
+      assert.equal(await page.evaluate(() => localStorage.getItem('tapMyPcToken') === null && localStorage.getItem('pcRemoteToken') === null), true, 'Legacy credential was not removed after cookie migration');
+      assert.ok((await context.cookies()).some(item => item.name.startsWith('__Host-TapMyPC-') && item.httpOnly));
+    }
     assert.match(await page.title(), /TapMyPC/);
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.screenshot({ path: path.join(output, 'web-desktop.png'), fullPage: true });
+    await page.waitForFunction(() => !document.getElementById('mute').disabled);
+    await page.locator('#disconnect').click();
+    await page.locator('#pairing:not([hidden])').waitFor();
+    assert.equal((await context.cookies()).some(item => item.name.startsWith('__Host-TapMyPC-')), false, 'Forget retained the cookie');
+    await page.reload(); await page.locator('#pairing:not([hidden])').waitFor();
     assert.deepEqual(errors, []);
-    console.log('Browser smoke passed: pairing, audio switching, approved shortcuts, monitor brightness/power/unsupported states, volume, mute, Bluetooth on/off and confirmation dismissal, pending/success/error feedback, disabled controls during latency, timer/countdown, cancellation, confirmation dismissal, reload, responsive layout; no script errors.');
+    console.log('Browser smoke passed: pairing, audio switching, approved shortcuts, monitor brightness/power/unsupported states, volume, mute, Bluetooth on/off and confirmation dismissal, pending/success/error feedback, disabled controls during latency, timer/countdown, cancellation, confirmation dismissal, reload, protected cookie, legacy migration, forget, responsive layout; no script errors.');
     console.log('Screenshots: ' + output);
     await context.close();
   } finally { await browser.close(); }

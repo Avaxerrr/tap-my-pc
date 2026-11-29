@@ -41,6 +41,10 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private readonly ConnectionDiagnostics diagnostics;
     private LanFirewall? firewall;
     private DateTimeOffset firewallChecked;
+    private IReadOnlyList<LanFirewall> obsoleteFirewallRules = [];
+    public bool CanCleanupFirewall => obsoleteFirewallRules.Count > 0;
+    public string FirewallCleanupSummary { get; private set; } = "";
+    public AsyncCommand CleanupFirewall { get; }
     internal LanFirewall? FirewallTarget => firewall;
     internal bool FirewallRuleMissing { get; private set; }
     public string LocalBadge => listenerHost.LanAdapter?.AdapterKind switch
@@ -74,12 +78,13 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public string FirewallSummary { get; private set; } = "";
     public bool CanConfigureFirewall => firewall is not null && firewallCoverage == LanFirewall.Coverage.Missing;
     public string DiagnosticConnectionSummary => NetworkSummary + Environment.NewLine + FirewallStatus +
-        Environment.NewLine + FirewallSummary + Environment.NewLine + ConnectionHint;
+        Environment.NewLine + FirewallSummary + Environment.NewLine + FirewallCleanupSummary + Environment.NewLine + ConnectionHint;
     public string DiagnosticsReport { get; private set; } = "";
     public AsyncCommand ConfigureFirewall { get; }
     public AsyncCommand TogglePublic { get; }
     public RelayCommand EnableVerbose { get; }
     public RelayCommand CopyDiagnostics { get; }
+    public RelayCommand CopyDiagnosticSummary { get; }
     public RelayCommand ReadDiagnostics { get; }
     public RelayCommand ClearDiagnostics { get; }
 
@@ -133,6 +138,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         connectionsEnabled = saved.ConnectionsEnabled;
         startupEnabled = StartupRegistration.Enabled;
         ConfigureFirewall = new AsyncCommand(ConfigureFirewallAsync);
+        CleanupFirewall = new AsyncCommand(CleanupFirewallAsync);
         TogglePublic = new AsyncCommand(TogglePublicAsync);
         EnableVerbose = new RelayCommand(() =>
         {
@@ -157,6 +163,12 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             LoadDiagnostics();
             try { Clipboard.SetText(DiagnosticConnectionSummary + Environment.NewLine + DiagnosticsReport); DiagnosticsFeedback = "Diagnostics copied."; }
             catch (Exception ex) { DiagnosticsFeedback = ex.Message; }
+            Notify(nameof(DiagnosticsFeedback));
+        });
+        CopyDiagnosticSummary = new RelayCommand(() =>
+        {
+            try { Clipboard.SetText(diagnostics.EventSummary()); DiagnosticsFeedback = "Event summary copied without addresses, names or free-form details."; }
+            catch { DiagnosticsFeedback = "Could not copy the event summary."; }
             Notify(nameof(DiagnosticsFeedback));
         });
         ToggleHost = new AsyncCommand(ToggleHostAsync);
@@ -463,7 +475,15 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
                 a.Eligible(listenerHost.PublicGrant) && LanFirewall.For(a, target.Port) == target))
                 throw new InvalidOperationException("The network changed. Check the current listener before trying again.");
             if (await Task.Run(target.Check) == LanFirewall.Coverage.Missing)
-                await target.InstallAsync();
+            {
+                var journal = settings.ReadFirewallJournal();
+                var obsolete = (await Task.Run(() => LanFirewall.FindOwned(journal))).Where(r => r != target).ToArray();
+                // Persist ownership before elevation; cancellation/crash can leave an absent journaled rule safely.
+                settings.SaveFirewallJournal(journal.Append(target).Distinct().ToArray());
+                await LanFirewall.ApplyAsync(target, obsolete);
+                settings.SaveFirewallJournal([target]);
+            }
+            await RefreshConnectionsAsync();
             await UpdateFirewallAsync(target.Port, force: true);
             diagnostics.Record(FirewallSummary);
             Message = FirewallSummary;
@@ -477,11 +497,52 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         finally { hostGate.Release(); NotifyHost(); }
     }
 
+    private async Task CleanupFirewallAsync()
+    {
+        await hostGate.WaitAsync();
+        try
+        {
+            var journal = settings.ReadFirewallJournal();
+            var target = connectionsEnabled ? LanFirewall.For(listenerHost.LanAdapter, int.Parse(Port)) : null;
+            var obsolete = (await Task.Run(() => LanFirewall.FindOwned(journal))).Where(r => r != target).ToArray();
+            if (obsolete.Length > 0) await LanFirewall.ApplyAsync(null, obsolete);
+            settings.SaveFirewallJournal(journal.Where(r => !obsolete.Contains(r)).ToArray());
+            Message = "Obsolete app-managed firewall rules removed. User-created and legacy rules were preserved.";
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        { Message = "Firewall cleanup was cancelled. App access is still controlled by Connections; Windows allowances may remain. You can retry cleanup."; }
+        catch (Exception ex) { Message = ex.Message; }
+        finally
+        {
+            await UpdateFirewallCleanupAsync(firewall);
+            hostGate.Release(); NotifyHost();
+        }
+    }
+
+    private async Task UpdateFirewallCleanupAsync(LanFirewall? target)
+    {
+        try
+        {
+            var journal = settings.ReadFirewallJournal();
+            obsoleteFirewallRules = (await Task.Run(() => LanFirewall.FindOwned(journal))).Where(r => r != target).ToArray();
+            FirewallCleanupSummary = obsoleteFirewallRules.Count == 0 ? "" :
+                $"{obsoleteFirewallRules.Count} obsolete app-managed Windows allowance(s) remain. Remove them with administrator approval. App network consent is enforced separately.";
+        }
+        catch (Exception ex)
+        {
+            obsoleteFirewallRules = [];
+            FirewallCleanupSummary = ex is InvalidOperationException ? ex.Message :
+                "Could not check app-managed rule cleanup. Review Windows Firewall; app network consent remains separate.";
+        }
+        Notify(nameof(CanCleanupFirewall)); Notify(nameof(FirewallCleanupSummary));
+    }
+
     private async Task UpdateFirewallAsync(int portNumber, bool force = false)
     {
         var target = LanFirewall.For(listenerHost.LanAdapter, portNumber);
         if (!force && target == firewall && DateTimeOffset.UtcNow < firewallChecked.AddSeconds(30)) return;
         firewall = target;
+        await UpdateFirewallCleanupAsync(target);
         firewallChecked = DateTimeOffset.UtcNow;
         firewallCoverage = LanFirewall.Coverage.Unknown;
         FirewallRuleMissing = false;
@@ -629,6 +690,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         pairingCode = "— — — — — —"; pairingExpires = null;
         pairingExpiry = "Pairings are remembered. Start connections to reconnect.";
         await listenerHost.StopNetworkAsync();
+        await UpdateFirewallCleanupAsync(null);
         pairing.ClearPresence();
         RefreshPresence();
         remoteUrl = "Browser address available when connections are running";
@@ -684,7 +746,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             nameof(CanEditConnection), nameof(IsHosting), nameof(HostStatus),
             nameof(PairingNeedsPublicApproval), nameof(PairingPublicNetwork), nameof(CanPairingAction),
             nameof(PairingHint), nameof(PairingButtonText), nameof(CanResetIdentity),
-            nameof(DiagnosticConnectionSummary), nameof(FirewallStatus), nameof(LocalBadge), nameof(ShowPublicOption), nameof(PublicAction), nameof(FirewallSummary), nameof(CanConfigureFirewall),
+            nameof(DiagnosticConnectionSummary), nameof(FirewallStatus), nameof(LocalBadge), nameof(ShowPublicOption), nameof(PublicAction), nameof(FirewallSummary), nameof(CanConfigureFirewall), nameof(CanCleanupFirewall), nameof(FirewallCleanupSummary),
             nameof(NetworkSummary), nameof(TailscaleEnabled), nameof(TailscaleUrl),
             nameof(HasTailscaleAddress), nameof(TailscaleConnectionSummary)
         })
