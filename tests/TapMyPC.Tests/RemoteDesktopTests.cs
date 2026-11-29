@@ -295,6 +295,45 @@ public sealed class RemoteDesktopTests : IAsyncLifetime
         }
     }
 
+    [Theory]
+    [InlineData("incorrect")]
+    [InlineData("viewer-ready-extra")]
+    [InlineData("")]
+    public async Task InvalidViewerStatusMessagesCloseBackendAndReleaseSharedSession(string marker)
+    {
+        using var timer = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var phone = Pair("Malformed sender");
+        pairing.SetRemoteDesktopAccess(phone.Id, true);
+        using var viewer = CreateSocket(phone.Token, viewerStatus: true);
+        var connecting = viewer.ConnectAsync(DesktopUri(app), timer.Token);
+        using var vnc = await backend.AcceptTcpClientAsync(timer.Token);
+        var stream = vnc.GetStream();
+        await stream.WriteAsync("RFB 003.008\n"u8.ToArray(), timer.Token);
+        await connecting;
+        await viewer.ReceiveAsync(new byte[16], timer.Token);
+        await viewer.SendAsync(System.Text.Encoding.UTF8.GetBytes(marker), WebSocketMessageType.Text, true, timer.Token);
+        Assert.Equal(0, await stream.ReadAsync(new byte[16], timer.Token));
+        Assert.Null(pairing.RemoteDesktopViewer);
+        Assert.DoesNotContain(scheduler.Activity.Recent, item => item.Message.Contains("connected · Malformed sender") && !item.Message.Contains("disconnected"));
+        Assert.True(pairing.Authorize(phone.Token));
+    }
+
+    [Theory]
+    [InlineData("RFB 003.999\n")]
+    [InlineData("RFB 004.008\n")]
+    [InlineData("RFB 003.008X")]
+    public async Task InvalidBackendGreetingIsRejectedBeforeUpgrade(string greeting)
+    {
+        using var timer = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var phone = Pair("Greeting test");
+        pairing.SetRemoteDesktopAccess(phone.Id, true);
+        var rejection = RejectAsync(app, phone.Token, HttpStatusCode.ServiceUnavailable, timer.Token);
+        using var vnc = await backend.AcceptTcpClientAsync(timer.Token);
+        await vnc.GetStream().WriteAsync(System.Text.Encoding.ASCII.GetBytes(greeting), timer.Token);
+        await rejection;
+        Assert.Null(pairing.RemoteDesktopViewer);
+    }
+
     private sealed class FakeAudio : IRemoteDesktopAudioSource
     {
         public static readonly byte[] Frame = [0xf8, 0xff, 0xfe];

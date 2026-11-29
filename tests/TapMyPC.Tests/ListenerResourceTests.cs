@@ -78,4 +78,26 @@ public sealed partial class ApiTests
         Assert.True(count == 0 || Encoding.ASCII.GetString(buffer, 0, count).Contains("408"));
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/status", timeout.Token)).StatusCode);
     }
+    [Fact]
+    public async Task RepeatedInvalidTlsBurstsReleaseSlotsForAuthenticatedStatus()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var endpoint = new Uri(app.Urls.Single());
+        // Bounded loopback-only negative traffic: 3 bursts x 12 sockets, no real Windows commands.
+        for (var round = 0; round < 3; round++)
+        {
+            await Task.WhenAll(Enumerable.Range(0, 12).Select(async _ =>
+            {
+                using var socket = new TcpClient();
+                await socket.ConnectAsync(endpoint.Host, endpoint.Port, timeout.Token);
+                await socket.GetStream().WriteAsync(Encoding.ASCII.GetBytes("NOT A TLS CLIENT HELLO\r\n"), timeout.Token);
+                try { _ = await socket.GetStream().ReadAsync(new byte[32], timeout.Token); }
+                catch (IOException) { }
+            }));
+        }
+        await Authenticate();
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/status", timeout.Token)).StatusCode);
+        Assert.Equal(0, device.DisplaysOff);
+        Assert.Empty(device.PowerActions);
+    }
 }
