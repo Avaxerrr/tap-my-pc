@@ -1,8 +1,10 @@
 # TapMyPC Android client
 
-Android **0.18.4 (build 48)** gives QR pairing a dedicated review step and adds green and gray availability dots to the PC picker. **About TapMyPC** in Settings offers copyable app and PC host versions, setup help, third-party licenses, and the GitHub repository link. The app offers launcher shortcuts and a configurable TapMyPC Controls widget. The app remembers the Remote Desktop audio toggle for each PC. PC audio requires Windows **0.16.0 (build 27)** or newer and permission for the paired phone.
+Android **0.20.0 (build 63)** adds external wake relays. **Settings > Wake relay** selects direct local Wi-Fi or a shared RecoveryGateway-compatible relay and its saved PC target. Test access without sending a wake packet, then save the association. The initial adapter requires a numeric Tailscale IPv4 and an active Android VPN route; administrator credentials are stored separately from PC pairing. See [relay setup, compatibility, and limits](../docs/wake-relay.md). Relay wake from Sleep and app reconnection were confirmed on an Ethernet-connected laptop. Hibernate wake failed in that configuration; home-desktop testing remains pending.
 
-Android saves paired PC profiles, reconnects automatically, and controls audio, media, displays, shortcuts, and power. **Power > Wake PC** is available on the PC’s local network when it supports wake. Android learns settings from desktop **0.9.0 (build 13)** and supports per-PC manual overrides. See [Wake-on-LAN setup](../docs/setup.md#android-wake-on-lan).
+**About TapMyPC** in Settings offers copyable app and PC host versions, setup help, third-party licenses, and the GitHub repository link. The app offers launcher shortcuts and a configurable TapMyPC Controls widget. The app remembers the Remote Desktop audio toggle for each PC. PC audio requires Windows **0.16.0 (build 27)** or newer and permission for the paired phone.
+
+Android saves paired PC profiles, reconnects automatically, and controls audio, media, displays, shortcuts, and power. **Power > Wake PC** uses the explicitly selected local or relay route while the PC is offline. Android learns local wake settings from desktop **0.9.0 (build 13)** and supports per-PC manual overrides. See [Wake-on-LAN setup](../docs/setup.md#android-wake-on-lan).
 
 Open **Settings > Connection** to choose Automatic, Local network only, Tailscale only, or Bluetooth only. TapMyPC learns separate local and Tailscale addresses from authenticated status. Both address editors accept a bare IP and reuse the saved port. **Advanced** reveals the editable port and **Back** returns to Connection. See [Tailscale setup](../docs/tailscale.md).
 
@@ -54,7 +56,7 @@ Native Android carries opaque TLS bytes over secure RFCOMM; the existing Dart cl
 
 - Open TapMyPC once and select a paired PC. On launchers that support app shortcuts, long-press the TapMyPC icon to find **Remote Desktop** and, when Wake-on-LAN is configured for the selected PC, **Wake**. Android app shortcuts require Android 7.1 or newer.
 - Choose **TapMyPC Controls** from the launcher's widget picker and select a paired PC. Each widget keeps its own PC. Tap the widget header to choose a different one.
-- **Wake PC** sends one wake packet using that PC's saved settings and the current local Wi-Fi route. A sent packet does not confirm that the PC woke.
+- **Wake PC** uses that PC's explicitly saved local or relay route. Local mode sends one packet; RecoveryGateway sends its fixed three-packet burst within one operation. No fallback or request replay occurs. A sent packet does not confirm that the PC woke. Relay actions can take longer than local sending, so their one-shot execution budget is longer.
 - **Desktop** opens the viewer when the selected PC grants permission and is reachable over Wi-Fi or Tailscale. **Refresh** performs an authenticated check against the saved Wi-Fi or Tailscale endpoints and shows the result and time. Use the app to check Bluetooth-only connections. Widgets do not poll in the background.
 
 ## Android presentation
@@ -67,3 +69,9 @@ Native Android carries opaque TLS bytes over secure RFCOMM; the existing Dart cl
 - First connection uses one setup card with two pairing steps and a single Add your PC action. The initial app bar omits the version; Settings > About TapMyPC always shows it, and the dashboard header shows it once a PC is saved. Version/build is read from the installed Android package. PC serverVersion is shown separately.
 
 `flutter test` includes presentation/action-routing, offline/busy, PC selection, timer cancellation, appearance persistence, and small-screen/large-text checks. Visual previews are generated under ignored `artifacts/mobile-ui/`.
+
+## Relay device test
+
+Run the opt-in physical relay test only with `tool/test-wake-relay.ps1 -FixtureFile <private-json-file> -Device <adb-serial>`. The private JSON supplies `TEST_RELAY_FIXTURE`, a base64-encoded JSON object with `endpoint`, `password`, and a fictional saved target `mac`. Keep it and generated APKs out of source control and distribution. Prepare and remove that fictional target through the relay's administration tools; this test submits a wake request.
+
+The helper enables `TAPMYPC_RELAY_DEVICE_TEST=1`, giving the debug APK the isolated application ID `dev.tapmypc.tapmypc_mobile.relaytest`. Release builds retain the normal ID. Flutter uninstalls integration-test packages during cleanup: do not invoke this integration test directly against the owner's normal package. Ordinary unit/widget tests need no device or credentials.

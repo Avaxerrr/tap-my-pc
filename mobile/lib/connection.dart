@@ -6,6 +6,7 @@ import 'connection_diagnostics.dart';
 import 'certificate_identity.dart';
 import 'phone_identity.dart';
 import 'wake_on_lan.dart';
+import 'wake_relay.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 String normalizePin(String value) =>
@@ -76,6 +77,8 @@ class PcProfile {
   final String connectionMode;
   final List<String> localCandidates;
   final WakeOnLanSettings? wakeOnLan, automaticWakeOnLan;
+  final WakeRelayBinding? wakeRelay;
+  bool get canWake => wakeRelay != null || effectiveWakeOnLan != null;
   WakeOnLanSettings? get effectiveWakeOnLan => wakeOnLan ?? automaticWakeOnLan;
   const PcProfile(
     this.name,
@@ -91,6 +94,7 @@ class PcProfile {
     this.wakeOnLan,
     this.automaticWakeOnLan,
     this.desktopPassword,
+    this.wakeRelay,
   });
   String? get localEndpoint =>
       localAddress ?? (isTailscaleAddress(address) ? null : address);
@@ -111,6 +115,8 @@ class PcProfile {
     WakeOnLanSettings? automaticWakeOnLan,
     String? desktopPassword,
     bool clearDesktopPassword = false,
+    WakeRelayBinding? wakeRelay,
+    bool clearWakeRelay = false,
   }) => PcProfile(
     name,
     address ?? this.address,
@@ -124,6 +130,7 @@ class PcProfile {
     localCandidates: localCandidates ?? this.localCandidates,
     wakeOnLan: clearWakeOnLan ? null : wakeOnLan ?? this.wakeOnLan,
     automaticWakeOnLan: automaticWakeOnLan ?? this.automaticWakeOnLan,
+    wakeRelay: clearWakeRelay ? null : wakeRelay ?? this.wakeRelay,
     desktopPassword: clearDesktopPassword
         ? null
         : desktopPassword ?? this.desktopPassword,
@@ -142,6 +149,8 @@ class PcProfile {
       copy(desktopPassword: password, clearDesktopPassword: password == null);
   PcProfile withWakeOnLan(WakeOnLanSettings? settings) =>
       copy(wakeOnLan: settings, clearWakeOnLan: settings == null);
+  PcProfile withWakeRelay(WakeRelayBinding? binding) =>
+      copy(wakeRelay: binding, clearWakeRelay: binding == null);
 
   PcProfile withAutomaticWakeHint(Object? network) => network is Map
       ? copy(
@@ -193,6 +202,7 @@ class PcProfile {
     if (tailscaleEndpoint != null) 'tailscaleAddress': tailscaleEndpoint,
     if (connectionMode != 'auto') 'connectionMode': connectionMode,
     if (wakeOnLan != null) 'wakeOnLan': wakeOnLan!.toJson(),
+    if (wakeRelay != null) 'wakeRelay': wakeRelay!.toJson(),
     if (automaticWakeOnLan != null)
       'automaticWakeOnLan': automaticWakeOnLan!.toJson(),
   };
@@ -218,6 +228,10 @@ class PcProfile {
       connectionMode: mode,
       wakeOnLan: WakeOnLanSettings.fromJson(j['wakeOnLan']),
       automaticWakeOnLan: WakeOnLanSettings.fromJson(j['automaticWakeOnLan']),
+      wakeRelay: j['wakeRelay'] == null
+          ? null
+          : WakeRelayBinding.fromJson(j['wakeRelay']) ??
+                const WakeRelayBinding('', ''),
     );
   }
 }

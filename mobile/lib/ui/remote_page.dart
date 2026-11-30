@@ -19,6 +19,9 @@ import 'remote_desktop_page.dart';
 import 'remote_desktop_preferences.dart';
 import 'wake_on_lan_editor.dart';
 import '../wake_on_lan.dart';
+import '../wake_pc.dart';
+import '../wake_relay.dart';
+import 'wake_relay_editor.dart';
 
 class RemotePage extends StatefulWidget {
   final PcApi Function(PcProfile) createApi;
@@ -417,6 +420,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     }
     updated = updated
         .withWakeOnLan(original.wakeOnLan)
+        .withWakeRelay(original.wakeRelay)
         .withDesktopPassword(original.desktopPassword)
         .copy(automaticWakeOnLan: automatic);
     setState(() {
@@ -489,11 +493,53 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> wakeRelaySettings() async {
+    final target = selected;
+    if (target == null || busy || editingConnection) return;
+    editingConnection = true;
+    try {
+      final edited = await showDialog<WakeRelayEdit>(
+        context: context,
+        builder: (_) => WakeRelayEditor(profile: target),
+      );
+      if (!mounted || edited == null || selected?.pin != target.pin) return;
+      setState(() => busy = true);
+      final updated = selected!.withWakeRelay(edited.binding);
+      final saved = profiles
+          .map((p) => p.pin == target.pin ? updated : p)
+          .toList();
+      await store.save(saved);
+      if (!mounted) return;
+      setState(() {
+        profiles = saved;
+        selected = updated;
+        awaitingWake = false;
+        feedback = edited.binding == null
+            ? 'Wake route: direct local Wi-Fi.'
+            : 'Wake route: saved relay. Connect Tailscale before sending.';
+        feedbackError = false;
+      });
+      unawaited(publishHomeShortcuts(updated));
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          feedback = 'Could not save the wake route securely.';
+          feedbackError = true;
+        });
+      }
+    } finally {
+      editingConnection = false;
+      if (mounted) {
+        setState(() => busy = false);
+        unawaited(refresh());
+      }
+    }
+  }
+
   Future<void> wakeSelected() async {
     final target = selected;
-    final settings = target?.effectiveWakeOnLan;
     if (target == null ||
-        settings == null ||
+        !target.canWake ||
         status != null ||
         busy ||
         editingConnection ||
@@ -505,9 +551,13 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     setState(() {
       busy = true;
       awaitingWake = false;
+      feedback = target.wakeRelay == null
+          ? 'Sending wake packet…'
+          : 'Contacting wake relay…';
+      feedbackError = false;
     });
     try {
-      await settings.send();
+      await wakePc(target);
       if (!mounted || generation != epoch) return;
       setState(() {
         awaitingWake = status == null;
@@ -519,7 +569,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     } catch (error) {
       if (!mounted || generation != epoch) return;
       setState(() {
-        feedback = error is PlatformException
+        feedback = error is WakeRelayException
+            ? error.message
+            : error is PlatformException
             ? error.message ?? 'Could not send the wake packet.'
             : 'Could not send the wake packet.';
         feedbackError = true;
@@ -1021,6 +1073,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     onRecover: recoverPc,
     onConnection: connectionSettings,
     onWakeSettings: wakeSettings,
+    onWakeRelaySettings: wakeRelaySettings,
     onWake: pairingRequired.contains(selected?.pin) ? null : wakeSelected,
     onRemoteDesktop: status?['remoteDesktopEnabled'] == true
         ? openRemoteDesktop

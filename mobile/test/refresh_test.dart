@@ -466,7 +466,10 @@ void main() {
           .map((tile) => tile.label),
       ['Wake PC', 'Lock', 'Sleep', 'Hibernate', 'Restart', 'Shut down'],
     );
-    expect(find.text('Configure Wake-on-LAN in Settings.'), findsOneWidget);
+    expect(
+      find.text('Configure Wake-on-LAN or a wake relay in Settings.'),
+      findsOneWidget,
+    );
     expect(
       tester
           .widget<OutlinedButton>(

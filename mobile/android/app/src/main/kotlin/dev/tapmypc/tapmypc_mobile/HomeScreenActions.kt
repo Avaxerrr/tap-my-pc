@@ -121,13 +121,14 @@ internal object HomeActionRunner {
             }
         }
         timeout = Runnable { finish(mapOf("message" to "TapMyPC action timed out.")) }
-        handler.postDelayed(timeout, 8_000)
+        handler.postDelayed(timeout, if (action == "wake") 90_000 else 8_000)
         try {
             val app = context.applicationContext
             val engine = FlutterEngine(app, null, false)
             activeEngine = engine
             engine.plugins.add(FlutterSecureStoragePlugin())
             registerWakeOnLan(app, engine)
+            registerWakeRelay(app, engine)
             channel = MethodChannel(engine.dartExecutor.binaryMessenger, "dev.tapmypc/home_background")
             channel.setMethodCallHandler { call, result ->
                 if (call.method == "complete") {

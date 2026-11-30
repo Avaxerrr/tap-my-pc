@@ -7,7 +7,9 @@ TapMyPC is a personal remote for a Windows PC. Use the Flutter Android app or th
 | Component | Current development version |
 | --- | --- |
 | Windows desktop and API | **0.19.16 (build 56)** |
-| Android | **0.19.11 (build 61)** |
+| Android | **0.20.0 (build 63)** |
+
+Android 0.20.0 adds **Settings > Wake relay**, shared secure relay credentials, per-PC target selection, and non-waking connection tests. The initial RecoveryGateway-compatible adapter uses a numeric Tailscale address over an active Android VPN route. Power, launcher shortcuts, and widgets use the explicitly saved wake route; requests are never replayed and PC readiness still requires pinned authentication. Relay wake from Sleep and subsequent app reconnection were confirmed on an Ethernet-connected laptop. Hibernate wake failed in that test configuration; home-desktop testing remains pending. See [relay setup and limits](docs/wake-relay.md).
 
 Windows 0.19.16 fixes managed firewall cleanup when Windows COM reports an unset service as null. Live Windows validation exposed the mismatch; the production script now normalizes null service/remote-port fields, with a regression test against that exact script. Targeted validation now includes real elevated rule replacement/cleanup, interrupted-journal recovery, physical LAN/Tailscale viewer/audio revocation and stalled-reader cancellation.
 

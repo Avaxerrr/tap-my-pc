@@ -1,6 +1,6 @@
 # Mobile connections and trust
 
-Android supports QR and manual pairing, saved PC profiles, and connections over the local network, Tailscale, and Bluetooth. See [current versions](setup.md#versions-and-qr-visibility). Wake-on-LAN uses the PC’s local network. See [wake setup](setup.md#android-wake-on-lan).
+Android supports QR and manual pairing, saved PC profiles, and connections over the local network, Tailscale, and Bluetooth. See [current versions](setup.md#versions-and-qr-visibility). Wake-on-LAN can use direct local sending or an explicit [external relay](wake-relay.md); wake routing is separate from PC connection preferences. See [local wake setup](setup.md#android-wake-on-lan).
 
 ## Current Android enrollment
 

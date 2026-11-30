@@ -44,6 +44,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Integration-test runners uninstall their APK. Keep device tests
+            // separate from the owner's app and its encrypted profile storage.
+            if (providers.environmentVariable("TAPMYPC_RELAY_DEVICE_TEST").orNull == "1") {
+                applicationIdSuffix = ".relaytest"
+            }
+        }
         release {
             val signing = if (releaseKeystore.isPresent) "tapmypcRelease" else "debug"
             signingConfig = signingConfigs.getByName(signing)

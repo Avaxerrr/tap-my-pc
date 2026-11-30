@@ -34,6 +34,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         registerWakeOnLan(applicationContext, flutterEngine)
+        registerWakeRelay(applicationContext, flutterEngine)
         homeScreen = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.tapmypc/home_screen").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {

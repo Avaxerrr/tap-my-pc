@@ -36,7 +36,10 @@ class RemoteDashboard extends StatefulWidget {
   final ValueChanged<PcProfile> onSelect;
   final Future<void> Function() onAdd, onForget, onRefresh;
   final Future<bool> Function()? onConnection;
-  final Future<void> Function()? onRecover, onWakeSettings, onWake;
+  final Future<void> Function()? onRecover,
+      onWakeSettings,
+      onWakeRelaySettings,
+      onWake;
   final VoidCallback onHelp;
   final VoidCallback? onRemoteDesktop;
   final SendCommand send;
@@ -66,6 +69,7 @@ class RemoteDashboard extends StatefulWidget {
     this.connectionTransport,
     this.onConnection,
     this.onWakeSettings,
+    this.onWakeRelaySettings,
     this.onWake,
     this.onRemoteDesktop,
     required this.onRefresh,
@@ -235,6 +239,14 @@ class _RemoteDashboardState extends State<RemoteDashboard> {
                 title: const Text('Wake-on-LAN'),
                 subtitle: Text(widget.selected!.name),
                 onTap: widget.busy ? null : widget.onWakeSettings,
+              ),
+            if (widget.selected != null && widget.onWakeRelaySettings != null)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.router_outlined),
+                title: const Text('Wake relay'),
+                subtitle: Text(widget.selected!.name),
+                onTap: widget.busy ? null : widget.onWakeRelaySettings,
               ),
             ListTile(
               contentPadding: EdgeInsets.zero,
@@ -632,9 +644,7 @@ class _RemoteDashboardState extends State<RemoteDashboard> {
                                   status: widget.status,
                                   busy: widget.busy,
                                   power: widget.power,
-                                  wakeConfigured:
-                                      widget.selected!.effectiveWakeOnLan !=
-                                      null,
+                                  wakeConfigured: widget.selected!.canWake,
                                   onWake: widget.onWake,
                                   onRemoteDesktop: widget.onRemoteDesktop,
                                 ),

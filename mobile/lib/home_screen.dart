@@ -7,6 +7,8 @@ import 'package:flutter/widgets.dart';
 
 import 'connection.dart';
 import 'selected_connection.dart';
+import 'wake_pc.dart';
+import 'wake_relay.dart';
 
 const homeScreenChannel = MethodChannel('dev.tapmypc/home_screen');
 const _background = MethodChannel('dev.tapmypc/home_background');
@@ -25,7 +27,7 @@ Future<void> publishHomeShortcuts(PcProfile? profile) async {
           : {
               'id': homeProfileId(profile),
               'name': profile.name,
-              'wake': profile.effectiveWakeOnLan != null,
+              'wake': profile.canWake,
             },
     );
   } on MissingPluginException {
@@ -71,15 +73,18 @@ Future<Map<String, Object?>> executeHomeAction(
 
   String message;
   if (action == 'wake') {
-    final settings = profile.effectiveWakeOnLan;
-    if (settings == null) {
+    if (!profile.canWake) {
       message = 'Set up Wake-on-LAN in TapMyPC.';
     } else {
       try {
-        await settings.send();
+        await wakePc(profile);
         message = 'Wake packet sent';
       } on PlatformException catch (error) {
         message = error.message ?? 'Could not send the wake packet.';
+      } on WakeRelayException catch (error) {
+        message = error.message;
+      } catch (_) {
+        message = 'Could not read the saved wake configuration. Open TapMyPC.';
       }
     }
   } else if (action == 'refresh') {

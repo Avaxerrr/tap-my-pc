@@ -10,6 +10,7 @@
 | [Bluetooth](bluetooth.md) | Secondary RFCOMM connection, transport selection, authentication, and hardware tests |
 | [Mobile connections](mobile-connections.md) | Implemented QR pairing, discovery, persistent trust, certificate renewal/recovery, multi-PC profiles, and network limits |
 | [Wake-on-LAN setup](setup.md#android-wake-on-lan) | Android wake settings and use on the PC’s local network |
+| [Wake relay integration](wake-relay.md) | Android relay setup, supported RecoveryGateway protocol, authorization/transport limits, and future compatibility contract |
 | [Monitoring integration](monitoring-integration.md) | PC Stats Tray setup, Android Stats, and how metrics reach the phone |
 | [Action feedback](action-feedback.md) | Command progress, PC overlays, native volume keys, and UX behavior |
 
