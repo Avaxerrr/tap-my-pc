@@ -96,26 +96,17 @@ For Android **Stats**, update the Windows TapMyPC host and run PC Stats Tray 0.7
 
 ## Android Wake-on-LAN
 
-Use the dedicated [Wake PC setup guide](wake-settings.md) for current direct and wake-device instructions. Android 0.23.2 opens it directly from **Wake PC setup guide** in the app.
+Open **Settings → Wake PC** to select the PC adapter and choose direct local
+Wi-Fi or a supported wake device. Follow the dedicated [Wake PC setup
+guide](wake-settings.md) for setup, enrollment, connection tests and
+troubleshooting. Android 0.23.2 opens this document directly from **Wake PC
+setup guide** in the app.
 
-Android 0.23.1 calls the sender a wake device. **Compatibility type** offers **TMP-compatible device** and **RecoveryGateway**. TMP-compatible setup uses **Home-network address** and **Remote address** (HTTPS IPv4), with Tailscale as an example; RecoveryGateway still requires **Tailscale address**. This is a terminology change, not a new VPN integration.
-
-Android 0.23.0 combines direct and relay setup in **Settings > Wake PC**.
-Choose the PC adapter once, then **Direct local Wi-Fi** or a saved relay. Direct
-wake exposes broadcast address and UDP port under **Local network details**;
-relay wake exposes access import, manual settings and a non-waking connection
-test. Both **TMP-compatible relay** and **RecoveryGateway** remain available.
-**Setup & compatibility guides** opens the TMP repository for now. Save applies
-the shared adapter and selected method; Back discards the draft. Switching methods
-retains local network details and saved relay access. No automatic wake fallback.
-For relay setup, see [relay configuration and limits](wake-relay.md).
-
-1. Start the updated, paired PC app while the PC is awake. Select that PC in Android and wait for it to connect. TapMyPC saves the MAC and subnet broadcast address of the active local adapter with UDP port 9.
-2. In **Settings > Wake PC**, check the adapter and choose **Direct local Wi-Fi**. Expand **Local network details** for broadcast address and UDP port. Manual settings take priority; **Use automatic** resets the draft to the PC’s detected values. Press **Save** to apply, or **Back** to discard.
-3. Connect the phone to the PC’s local Wi-Fi, then put the PC to sleep. Wait for TapMyPC to show **Offline**, then open **Power** and tap **Wake PC**.
-4. Confirm that the PC resumes and TapMyPC reconnects. Repeat from hibernate.
-
-Wake PC is enabled when the selected PC is offline and has usable settings. The Power screen explains when the PC is still connected or needs wake settings. The wake button sends one UDP magic packet per tap. With a VPN active, the phone uses Android’s normal routing for destinations on the connected Wi-Fi subnet that the VPN leaves on the LAN. Once a connection attempt fails, the app shows **Offline**. After sending a packet it shows **Wake packet sent. Waiting for PC…** and reports the PC back online after an authenticated status response. Wake support depends on the PC, network adapter, firmware settings, and power state.
+Wake routing is separate from the connection used to control the awake PC.
+Packet submission does not prove wake: TMP confirms readiness through the PC's
+existing authenticated connection. Hardware, driver settings and power state
+still determine whether the PC can wake. For implementing compatible firmware
+or software, see [Build a TMP-compatible wake device](wake-relay-protocol.md).
 
 ## Remote Desktop preview
 
@@ -125,7 +116,7 @@ The Android viewer shows the physical Windows session, including a locked screen
 2. In TapMyPC on Windows, open **Configure → Authorized phones**, select the phone, and turn on **Allow Remote Desktop for this phone**. Existing pairings start with this permission off.
 3. On Android, open **Power → Open desktop** while connected to the PC. Enter the UltraVNC password, optionally use **Show password** to verify it, and select **Remember for this PC** if you want the app to reuse it. Android saves it securely after a successful connection. To remove it or replace an older credential, open the viewer’s menu and select **Forget saved VNC password**. Enter your Windows sign-in credentials on the Windows screen if prompted.
 4. Use the toolbar to type, rotate, play PC audio, or disconnect. Landscape hides Android's system bars and collapses the toolbar into a **Show viewer controls** button. An Android edge swipe reveals the system bars temporarily. Portrait restores the regular toolbar. **Remote Desktop options** includes **Fit**, **Fill**, stream settings, **Refresh screen**, and **Send Ctrl+Alt+Del**. Fit shows the entire desktop. The phone remembers Fit or Fill, and the viewer centers the image on open, when the display mode changes, and when the stream size changes. Use the horizontal or vertical scrollbar to pan any cropped area in Fill. Touching the desktop still controls Windows.
-5. To try the viewer from outside the home network, use [Tailscale](tailscale.md) while the PC is running. Away-from-home wake can use a separately configured [always-on relay](wake-relay.md) on the PC's home network. With **Direct local Wi-Fi** selected, Wake PC continues to send locally. The first viewer targets lock and resume of an existing session.
+5. To try the viewer from outside the home network, use [Tailscale](tailscale.md) while the PC is running. Away-from-home wake can use a separately configured [always-on relay](wake-settings.md) on the PC's home network. With **Direct local Wi-Fi** selected, Wake PC continues to send locally. The first viewer targets lock and resume of an existing session.
 
 On Windows 0.16.8 or newer, slow installer downloads continue while data arrives, and TapMyPC retries temporary interruptions. On Windows 0.16.9 or newer, **Download UltraVNC manually** appears if the automatic download fails and opens the official site. If you already have the latest stable x64 setup file, choose **Use downloaded installer** to finish setup. TapMyPC still needs to reach the official site to verify the file before applying its local-only configuration.
 

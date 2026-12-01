@@ -113,8 +113,14 @@ claim for Cloudflare, ZeroTier or NetBird.
 
 This adapter supports the RecoveryGateway 3.x API over HTTP inside an active VPN
 route to a numeric Tailscale-range address. It does not accept arbitrary device
-APIs or use the secure draft credential format. See [transport and authorization
-limits](wake-relay.md) for details.
+APIs or use the secure draft credential format. The evaluated baseline is
+RecoveryGateway 3.1.3; the 3.x label does not guarantee all future versions.
+
+This option grants an administrator session rather than wake-only permission.
+Android requires a matching VPN route and does not fall back to ordinary HTTP on
+the LAN. Challenge-response alone does not encrypt HTTP; the trusted VPN supplies
+transport protection. See the [developer adapter reference](wake-relay-protocol.md#existing-recoverygateway-adapter)
+for endpoint and transport details.
 
 ## Switch methods or manage saved access
 
@@ -145,14 +151,12 @@ hide a warning. Use the device's documented trusted setup and recovery process.
 
 ## Build a compatible wake device
 
-A Raspberry Pi, router or microcontroller needs software implementing the
-[TMP wake relay protocol, revision 1-draft.1](wake-relay-protocol.md), including
-HTTPS identity verification, wake-only credentials, target permissions and the
-specified request/response and enrollment formats. That document is the technical
-contract; it remains a project draft, not an industry standard. A dashboard or
-matching hardware alone does not provide compatibility.
+Follow [Build a TMP-compatible wake device](wake-relay-protocol.md) for a
+step-by-step implementation path, an enrollment JSON example, the HTTPS API
+contract and a compatibility checklist. This applies to Raspberry Pi software,
+router services and microcontroller firmware; matching hardware or a dashboard
+alone does not provide compatibility.
 
-TMP's existing adapter behavior and limitations are recorded in
-[wake relay integration](wake-relay.md). Firmware provisioning, certificate
-maintenance and recovery are owned by each device implementation and are not
-provided merely by installing the TMP app.
+The interface remains project draft `1-draft.1`, not an industry standard.
+Firmware provisioning, certificate maintenance and recovery belong to each
+device implementation and are not provided merely by installing TMP.
