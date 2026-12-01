@@ -2,7 +2,7 @@
 
 Android 0.20.0 implements configurable wake relays with an initial RecoveryGateway-compatible adapter. The generic hardware-independent wire contract remains a draft; no universal relay API is claimed. The tested firmware baseline is RecoveryGateway 3.1.3. Other APIs require a supported adapter.
 
-## Secure relay option — Android 0.21.0 candidate
+## Secure relay option — Android 0.21.0
 
 The app adds an experimental adapter for [wake-relay revision 1-draft.1](wake-relay-protocol.md). It uses HTTPS, an explicitly enrolled SPKI key pin, certificate validity checks and a dedicated wake-only token. The stock adapter below remains available without migrating its password or trust automatically. Stock RecoveryGateway does not implement the secure interface.
 
@@ -20,6 +20,18 @@ After one endpoint passes, exactly one wake POST is attempted there. No other en
 
 Only the explicit SPKI enrollment trust profile is implemented here; platform-PKI and DNS endpoint profiles, optional target listing, QR import, automatic renewal/key rotation management and stable interoperability certification are pending. The compatible prototype now supports physically authorized USB same-key renewal, with an explicit relay restart to apply it. Existing app pin/token enrollment remains valid; this is a manual maintenance procedure, not automatic renewal or unattended lifecycle management. Provisioning/administration remain relay responsibilities, outside the app.
 
+## Understanding the secure setup fields
+
+The two protocol choices support different relay APIs. **RecoveryGateway 3.x (legacy)** uses the existing administrator-session API. **Secure wake relay (experimental)** uses the custom draft HTTPS API and a separate wake-only token. The secure protocol is independent of hardware, but another device must implement that API or use a supported adapter; an arbitrary wake server is not automatically compatible. The protocol selector is locked for an existing saved relay to prevent changing its authentication type in place. This does not disable the relay.
+
+Both HTTPS address fields identify the relay, not the sleeping PC. The local address reaches its home-network interface; the remote address can be the same relay's Tailscale address. Each field is optional individually, but at least one is required. Saving both allows local-first endpoint selection before one wake submission. Numeric addresses may change; identity verification still uses the enrolled key pin.
+
+The credential JSON bundles three required values: a secret `token`, the expected `relay_id`, and the public-key fingerprint `spki_sha256`. JSON is an enrollment container, not a security mechanism or an industry-wide enrollment standard. Treat the entire file as secret because it includes the token. Public certificate and target metadata may accompany it; the relay's private key must never be imported into the phone. The board enforces the credential's allowed target MACs independently of editable app fields.
+
+Credential issuance and revocation belong to the relay implementation. The current experimental board implementation uses physical USB plus button authorization and does not expose secure credential management in its existing administrator dashboard. The wake credential allows authenticated service information and authorized wake requests, not dashboard settings changes. Removing a credential from TMP does not revoke it on the relay.
+
+Dashboard credential issuance/export, QR enrollment and guided certificate maintenance are proposed usability improvements, not delivered features. Existing manual enrollment and the draft protocol remain the working baseline. No new dashboard-management permissions are granted by that proposal.
+
 ## Legacy RecoveryGateway setup
 
 1. Enroll the relay and phone in the same accessible Tailscale network using their normal setup tools. Leave subnet and exit-node advertisement off for a wake-only relay.
@@ -33,7 +45,7 @@ Choose **Direct local Wi-Fi** and save to return that PC to existing local sendi
 
 Relay credentials are shared by reference across PC profiles. Editing a saved relay updates its endpoint/password for every profile using it. **Remove saved relay** removes its stored credential; profiles still referencing it fail with a configuration error until deliberately reconfigured. It does not revoke that credential on the relay itself. Save errors do not silently select another wake path.
 
-Validation covers automated protocol/storage/UI checks, a physical Android-to-board Tailscale test using a fictional saved MAC, and owner-confirmed relay wake from Sleep on an Ethernet-connected laptop followed by app reconnection. A direct local Hibernate wake attempt failed in that configuration; Hibernate/shutdown relay wake and home-desktop deployment remain unverified. Physical developer tests require the isolated package runner described in the [mobile README](../mobile/README.md#relay-device-test).
+Validation covers automated protocol/storage/UI checks, a physical Android-to-board Tailscale test using a fictional saved MAC, and owner-confirmed relay wake from Sleep on an Ethernet-connected laptop followed by app reconnection. A direct local Hibernate wake attempt failed on that laptop. Separate secure-adapter home-desktop results are recorded below; power-state support must be checked per target. Physical developer tests require the isolated package runner described in the [mobile README](../mobile/README.md#relay-device-test).
 
 ## Purpose
 
@@ -125,4 +137,13 @@ Firmware setup, board GPIOs, dashboard design, monitoring, and device releases b
 
 ## Secure adapter physical Sleep-wake evidence - November 30, 2026
 
-After the separate pinned-HTTPS fictional-target tests, the owner enrolled a credential restricted to the Ethernet MAC of a wake-capable laptop through the installed Android 0.21.0 settings UI. The owner confirmed actual Sleep wake and subsequent TMP reconnection in both cases: same Wi-Fi with Tailscale disabled, and phone Wi-Fi disabled/mobile data with Tailscale enabled. This establishes owner-confirmed local and remote end-to-end behavior for the experimental adapter; no exact wake latency, independent packet capture or Windows wake-source attribution was obtained. Firmware remains enabled for this personal setup. Hibernate/shutdown and the separate home desktop remain unverified. Manual same-key certificate renewal was subsequently verified with the existing phone enrollment; automatic renewal and key rotation remain pending.
+After the separate pinned-HTTPS fictional-target tests, the owner enrolled a credential restricted to the Ethernet MAC of a wake-capable laptop through the installed Android 0.21.0 settings UI. The owner confirmed actual Sleep wake and subsequent TMP reconnection in both cases: same Wi-Fi with Tailscale disabled, and phone Wi-Fi disabled/mobile data with Tailscale enabled. This establishes owner-confirmed local and remote end-to-end behavior for the experimental adapter; no exact wake latency, independent packet capture or Windows wake-source attribution was obtained. Firmware remained enabled for that setup. The laptop result does not establish Hibernate or shutdown support; separate later home-desktop results follow below. Manual same-key certificate renewal was subsequently verified with the existing phone enrollment; automatic renewal and key rotation remain pending.
+
+
+## Secure adapter home-desktop evidence — December 1, 2026
+
+A separate wake-only credential was restricted to the home desktop's owner-confirmed Wi-Fi adapter. Android 0.21.0 saved that credential in a separate secure-relay profile, with local and Tailscale endpoints, and explicitly associated the desktop with it. A non-waking local connection test passed. The older desktop host, version 0.16.9 build 37, provided the wake metadata; no desktop upgrade was performed for these checks.
+
+Following the local Wi-Fi/Tailscale-off and cellular/Tailscale-on Sleep-test instructions, the owner reported that the desktop woke in both scenarios. The owner additionally reported successful Hibernate wake and unsuccessful shutdown wake in the current configuration. The Hibernate and shutdown reports did not specify the phone route. These are owner-confirmed physical results, without independent packet capture, bearer-network verification, wake-source attribution or exact timing. Explicit TMP reconnection confirmation was not supplied for these desktop results. The earlier laptop Hibernate failure is a separate hardware/configuration result.
+
+Use Sleep or Hibernate for this tested desktop configuration. Successful wake does not establish unattended relay reliability, automatic certificate renewal, or interoperability with other relay implementations. No firmware change was needed for this home setup and verification.
