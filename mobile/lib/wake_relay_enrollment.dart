@@ -42,7 +42,7 @@ class WakeRelayEnrollment {
       return secureRelayEndpoint(field);
     }
 
-    final name = value['name'] ?? 'Wake relay';
+    final name = value['name'] ?? 'Wake device';
     if (name is! String ||
         name.trim().isEmpty ||
         name.length > 64 ||

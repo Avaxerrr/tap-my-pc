@@ -306,7 +306,7 @@ void main() {
     expect(localCalls, 0);
     await const ProfileStore().save([p]);
     final widget = await executeHomeAction(['wake', homeProfileId(p)]);
-    expect(widget['message'], contains('saved wake relay'));
+    expect(widget['message'], contains('saved wake device'));
     expect(localCalls, 0);
   });
 }

@@ -16,7 +16,7 @@ class _ScanWakeRelayPageState extends State<ScanWakeRelayPage>
   final controller = MobileScannerController(formats: [BarcodeFormat.qrCode]);
   bool handled = false;
   String hint =
-      'Scan an enrollment QR directly from your trusted relay’s secure dashboard. It contains a secret wake token.';
+      'Scan an enrollment QR directly from your trusted wake device’s secure dashboard. It contains a secret wake token.';
   @override
   void initState() {
     super.initState();
@@ -48,7 +48,7 @@ class _ScanWakeRelayPageState extends State<ScanWakeRelayPage>
       } on FormatException {
         setState(
           () => hint =
-              'This is not a supported relay enrollment QR. Use Wake access on the relay dashboard.',
+              'This is not a supported relay enrollment QR. Use Wake access on the wake device dashboard.',
         );
       }
     }
@@ -56,7 +56,7 @@ class _ScanWakeRelayPageState extends State<ScanWakeRelayPage>
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Scan relay enrollment')),
+    appBar: AppBar(title: const Text('Scan wake access')),
     body: Column(
       children: [
         Expanded(
@@ -101,21 +101,31 @@ Future<String?> reviewRelayEnrollment(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setState) => AlertDialog(
-        title: const Text('Review relay enrollment'),
+        title: const Text('Review wake access'),
         scrollable: true,
+        contentPadding: const EdgeInsets.fromLTRB(24, 12, 24, 20),
+        actionsPadding: const EdgeInsets.fromLTRB(18, 12, 18, 16),
+        buttonPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        actionsOverflowButtonSpacing: 8,
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('Relay: ${enrollment.name}'),
+            Text(
+              'Access label: ${enrollment.name}',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            const Text('Phone/app label from the wake device.'),
             const SizedBox(height: 12),
             Text('Selected PC: $pcName'),
             Text(
-              'Local: ${enrollment.localEndpoint.isEmpty ? 'Enter manually afterward' : enrollment.localEndpoint}',
+              'Home network: ${enrollment.localEndpoint.isEmpty ? 'Not supplied' : enrollment.localEndpoint}',
             ),
             Text(
               'Remote: ${enrollment.remoteEndpoint.isEmpty ? 'Not supplied' : enrollment.remoteEndpoint}',
             ),
+            const SizedBox(height: 12),
+            const Text('Wake device addresses; at least one is needed.'),
             const SizedBox(height: 12),
             if (enrollment.macs.isNotEmpty)
               DropdownButtonFormField<String>(
@@ -123,6 +133,8 @@ Future<String?> reviewRelayEnrollment(
                 isExpanded: true,
                 decoration: const InputDecoration(
                   labelText: 'Wake adapter for this PC',
+                  helperText: 'Choose an adapter belonging to this PC.',
+                  helperMaxLines: 3,
                 ),
                 items: enrollment.macs
                     .map((m) => DropdownMenuItem(value: m, child: Text(m)))
@@ -140,10 +152,10 @@ Future<String?> reviewRelayEnrollment(
               ),
             const SizedBox(height: 12),
             const Text(
-              'Import only from your trusted relay. The connection test will verify its enrolled identity before sending the token. Importing does not send a wake request or save this profile.',
+              'Import only from your trusted relay. Importing does not connect or save.',
             ),
             ExpansionTile(
-              title: const Text('Relay identity'),
+              title: const Text('Wake device identity'),
               children: [
                 SelectableText(enrollment.relayIdentity),
                 SelectableText(enrollment.spki),

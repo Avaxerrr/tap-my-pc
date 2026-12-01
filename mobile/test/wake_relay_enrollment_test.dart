@@ -35,7 +35,7 @@ void main() {
       ..remove('remote_endpoint')
       ..remove('name');
     final e = WakeRelayEnrollment.parse(jsonEncode(f));
-    expect(e.name, 'Wake relay');
+    expect(e.name, 'Wake device');
     expect(e.localEndpoint, isEmpty);
     expect(e.remoteEndpoint, isEmpty);
   });

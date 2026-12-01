@@ -466,10 +466,7 @@ void main() {
           .map((tile) => tile.label),
       ['Wake PC', 'Lock', 'Sleep', 'Hibernate', 'Restart', 'Shut down'],
     );
-    expect(
-      find.text('Configure Wake-on-LAN or a wake relay in Settings.'),
-      findsOneWidget,
-    );
+    expect(find.text('Configure Wake PC in Settings.'), findsOneWidget);
     expect(
       tester
           .widget<OutlinedButton>(
@@ -480,13 +477,13 @@ void main() {
     );
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.widgetWithText(ListTile, 'Wake-on-LAN'));
-    await tester.tap(find.widgetWithText(ListTile, 'Wake-on-LAN'));
+    await tester.ensureVisible(find.widgetWithText(ListTile, 'Wake PC'));
+    await tester.tap(find.widgetWithText(ListTile, 'Wake PC'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Back'));
     await tester.pumpAndSettle();
     expect(find.text('Accent color'), findsOneWidget);
-    await tester.tap(find.widgetWithText(ListTile, 'Wake-on-LAN'));
+    await tester.tap(find.widgetWithText(ListTile, 'Wake PC'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
@@ -494,13 +491,19 @@ void main() {
       find.text('Enter the PC network adapter’s MAC address.'),
       findsOneWidget,
     );
-    final fields = find.descendant(
-      of: find.byType(AlertDialog),
-      matching: find.byType(TextFormField),
+    expect(find.widgetWithText(ListTile, 'Wake relay'), findsNothing);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'PC wake adapter MAC address'),
+      '02-12-34-56-78-9a',
     );
-    await tester.enterText(fields.at(0), '02-12-34-56-78-9a');
-    await tester.enterText(fields.at(1), '192.168.0.255');
-    await tester.enterText(fields.at(2), '7');
+    await tester.ensureVisible(find.text('Local network details'));
+    await tester.tap(find.text('Local network details'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Destination IPv4'),
+      '192.168.0.255',
+    );
+    await tester.enterText(find.widgetWithText(TextField, 'UDP port'), '7');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
@@ -565,23 +568,34 @@ void main() {
 
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.widgetWithText(ListTile, 'Wake-on-LAN'));
-    await tester.tap(find.widgetWithText(ListTile, 'Wake-on-LAN'));
+    await tester.ensureVisible(find.widgetWithText(ListTile, 'Wake PC'));
+    await tester.tap(find.widgetWithText(ListTile, 'Wake PC'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Local network details'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Use automatic'));
     await tester.tap(find.text('Use automatic'));
+    await tester.pumpAndSettle();
+    // Reset is a draft until the combined screen is explicitly saved.
+    expect((await const ProfileStore().load()).single.wakeOnLan, isNotNull);
+    await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     final automatic = (await const ProfileStore().load()).single;
     expect(automatic.wakeOnLan, isNull);
     expect(automatic.effectiveWakeOnLan?.destination, '192.168.0.191');
     expect(find.text('Accent color'), findsOneWidget);
-    await tester.ensureVisible(find.widgetWithText(ListTile, 'Wake-on-LAN'));
-    await tester.tap(find.widgetWithText(ListTile, 'Wake-on-LAN'));
+    await tester.ensureVisible(find.widgetWithText(ListTile, 'Wake PC'));
+    await tester.tap(find.widgetWithText(ListTile, 'Wake PC'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Local network details'));
     await tester.pumpAndSettle();
     expect(
-      find.text('Detected from Test desktop. Edit to override.'),
-      findsOneWidget,
+      tester
+          .widget<TextField>(find.widgetWithText(TextField, 'Destination IPv4'))
+          .controller!
+          .text,
+      '192.168.0.191',
     );
-    expect(find.text('192.168.0.191'), findsOneWidget);
     await tester.tap(find.text('Back'));
     await tester.pumpAndSettle();
     expect(find.text('Accent color'), findsOneWidget);

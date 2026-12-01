@@ -2,7 +2,7 @@
 
 ## Versions and QR visibility
 
-Current development versions are Windows desktop/API **0.19.16 (build 56)** and Android **0.22.1 (build 66)**. Open **About TapMyPC** in the Windows **Configure** drawer or Android **Settings** to copy version information, read the setup guide, view third-party licenses, or open the GitHub repository. Android includes the connected PC host version when available. The Android PC picker shows a green dot for connected or available PCs and a gray dot when a PC is unavailable. The phone learns wake settings from Windows 0.9.0 and newer and supports manual settings with earlier builds.
+Current development versions are Windows desktop/API **0.19.16 (build 56)** and Android **0.23.1 (build 71)**. Open **About TapMyPC** in the Windows **Configure** drawer or Android **Settings** to copy version information, read the setup guide, view third-party licenses, or open the GitHub repository. Android includes the connected PC host version when available. The Android PC picker shows a green dot for connected or available PCs and a gray dot when a PC is unavailable. The phone learns wake settings from Windows 0.9.0 and newer and supports manual settings with earlier builds.
 
 Windows 0.19.16 fixes managed firewall cleanup when Windows COM reports an unset service as null. Live Windows validation exposed the mismatch; the production script now normalizes null service/remote-port fields, with a regression test against that exact script. Targeted validation now includes real elevated rule replacement/cleanup, interrupted-journal recovery, physical LAN/Tailscale viewer/audio revocation and stalled-reader cancellation.
 
@@ -96,10 +96,20 @@ For Android **Stats**, update the Windows TapMyPC host and run PC Stats Tray 0.7
 
 ## Android Wake-on-LAN
 
-Android 0.22.1 locks relay editing while enrollment loads; cancelling or failing the import restores editing without saving. Android 0.22.0 adds reviewed enrollment QR/file import and in-app relay setup help. Android 0.21.0 introduced a separate secure wake-only HTTPS option with local/remote addresses and trusted JSON credential import; see [secure relay setup](wake-relay.md). Legacy configurations retain their existing behavior. For the legacy external sender, Android 0.20.0 introduced **Settings > Wake relay**. Select and test a RecoveryGateway-compatible relay, then select its saved PC target. The wake route is explicit: use **Direct local Wi-Fi** for the steps below, or use the configured relay over Tailscale. Both keep PC readiness separate from packet submission. See [relay configuration and limits](wake-relay.md).
+Android 0.23.1 calls the sender a wake device. **Compatibility type** offers **TMP-compatible device** and **RecoveryGateway**. TMP-compatible setup uses **Home-network address** and **Remote address** (HTTPS IPv4), with Tailscale as an example; RecoveryGateway still requires **Tailscale address**. This is a terminology change, not a new VPN integration.
+
+Android 0.23.0 combines direct and relay setup in **Settings > Wake PC**.
+Choose the PC adapter once, then **Direct local Wi-Fi** or a saved relay. Direct
+wake exposes broadcast address and UDP port under **Local network details**;
+relay wake exposes access import, manual settings and a non-waking connection
+test. Both **TMP-compatible relay** and **RecoveryGateway** remain available.
+**Setup & compatibility guides** opens the TMP repository for now. Save applies
+the shared adapter and selected method; Back discards the draft. Switching methods
+retains local network details and saved relay access. No automatic wake fallback.
+For relay setup, see [relay configuration and limits](wake-relay.md).
 
 1. Start the updated, paired PC app while the PC is awake. Select that PC in Android and wait for it to connect. TapMyPC saves the MAC and subnet broadcast address of the active local adapter with UDP port 9.
-2. In **Settings > Wake-on-LAN**, check the detected values. Back returns to Settings. Manual values from an earlier build take priority. Edit the fields for a custom setup, or choose **Use automatic** to clear a manual override once the PC reports its settings.
+2. In **Settings > Wake PC**, check the adapter and choose **Direct local Wi-Fi**. Expand **Local network details** for broadcast address and UDP port. Manual settings take priority; **Use automatic** resets the draft to the PC’s detected values. Press **Save** to apply, or **Back** to discard.
 3. Connect the phone to the PC’s local Wi-Fi, then put the PC to sleep. Wait for TapMyPC to show **Offline**, then open **Power** and tap **Wake PC**.
 4. Confirm that the PC resumes and TapMyPC reconnects. Repeat from hibernate.
 

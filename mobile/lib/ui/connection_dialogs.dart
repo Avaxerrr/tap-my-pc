@@ -188,11 +188,11 @@ class ConnectionHelpDialog extends StatelessWidget {
         'Bluetooth can work nearby even without the same Wi-Fi. '
         'Allow Nearby devices and complete system Bluetooth pairing if '
         'prompted. The PC must be awake and running TapMyPC.\n\n'
-        'Wake PC can use direct local Wi-Fi or a saved relay. Choose the wake '
-        'route in Settings > Wake relay; it is separate from PC connection '
-        'preferences. RecoveryGateway-compatible relays require their numeric '
-        'Tailscale address and a separate relay password. Connect Tailscale, '
-        'test the relay, and select the PC from its saved target list. '
+        'Wake PC can use direct local Wi-Fi or a saved wake device. Choose the wake '
+        'route in Settings > Wake PC; it is separate from PC connection '
+        'preferences. RecoveryGateway devices require their numeric '
+        'Tailscale address and a separate dashboard password. Connect Tailscale, '
+        'test the wake device, and select the PC from its saved target list. '
         'A sent packet does not confirm the PC is online, and wake requests '
         'are never automatically retried.',
       ),

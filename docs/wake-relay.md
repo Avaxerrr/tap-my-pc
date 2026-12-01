@@ -2,13 +2,84 @@
 
 Android 0.20.0 implements configurable wake relays with an initial RecoveryGateway-compatible adapter. The generic hardware-independent wire contract remains a draft; no universal relay API is claimed. The tested firmware baseline is RecoveryGateway 3.1.3. Other APIs require a supported adapter.
 
+## Wake-device labels — Android 0.23.1
+
+The user interface calls the sender a **wake device**. **Wake device name**,
+**Compatibility type**, **Test wake device** and related import/removal/help labels
+use that term. Compatibility choices are **TMP-compatible device** and
+**RecoveryGateway**; both existing implementations remain available.
+
+TMP-compatible fields are **Home-network address** and **Remote address**.
+Both still require HTTPS numeric IPv4 origins. Tailscale is an example remote
+route, not a requirement of that protocol. The RecoveryGateway adapter keeps a
+**Tailscale address** field because its existing IPv4-range/VPN checks remain.
+This release neither adds nor verifies Cloudflare, ZeroTier, NetBird or other
+network services. Internal relay identifiers, protocol, storage, trust and
+credential formats are unchanged. Earlier screen labels below are historical.
+
+## Unified Wake PC settings — Android 0.23.0
+
+Open **Settings > Wake PC** for both direct and relay wake. The editor shows a
+shared PC adapter MAC, an explicit sender selection, and the selected method's
+settings. Direct wake has expandable broadcast IPv4/UDP port fields. Relay wake
+retains QR/file import, TMP-compatible/RecoveryGateway options, manual details,
+connection testing, shared relay credentials and per-PC binding.
+
+Opening the editor does not migrate or save existing settings. The initial MAC
+comes from the active relay binding, or the effective local adapter for direct
+wake. Saving applies that displayed adapter to local settings and the PC's saved
+relay binding; existing differing MACs become shared only on explicit Save.
+Local broadcast/port settings and relay credentials are retained across method
+changes. Direct wake needs no connection test; relay save still requires one.
+Local reset/removal is a draft until Save; Back cancels it. No change to protocol,
+authentication, certificate trust or one-request wake dispatch, and no automatic
+route fallback. Earlier screen-name references below describe older versions.
+
+## Compact setup — Android 0.22.3
+
+Both relay options remain available for new and saved profiles:
+**TMP-compatible relay** uses the existing draft wake-only HTTPS protocol;
+**RecoveryGateway** uses the existing dashboard administrator authentication.
+These are display labels only; protocol identifiers, enrollment formats and
+saved credentials are unchanged. The draft status and fixed type of saved
+profiles are explained in Help.
+
+The form keeps brief import, adapter and test/save hints. Saved secure access
+shows a credential summary; **Advanced details** opens the shared relay's
+addresses and credential. **Home-network HTTPS address** and **Remote HTTPS
+address** refer to the relay; provide either or both. A remote Tailscale address
+requires Tailscale on the phone. No automatic request or wake is sent by opening
+Help or importing access.
+
+**Setup & compatibility guides** opens the existing TMP repository using the
+same external-link action as About. This is an explicit repository destination
+until dedicated user setup and relay implementation guides are published; it
+does not link to an assumed future documentation path. Help labels that temporary
+destination. Link failures show feedback without saving or changing credentials.
+
+## Setup clarity — Android 0.22.2
+
+The editor uses three sections: import/saved wake access, the selected PC's
+adapter, and test/save. QR/file import is the primary secure setup path.
+**Advanced: addresses & credential** opens manual settings; saved secure relays
+initially show an address summary with secret fields collapsed. Home-network
+and Tailscale HTTPS addresses both belong to the relay. Either or both may be
+supplied, but at least one is required. Home-only use needs no Tailscale.
+
+The import review identifies the supplied name as the relay's phone/app access
+label. One credential may permit several PCs, but each TMP PC profile selects
+its own adapter. A saved profile displays its fixed protocol with an explanation
+instead of a disabled protocol dropdown. Add a new relay for a different protocol.
+Existing secure/legacy profiles, storage, permissions, explicit testing and wake
+routing are unchanged. Removing a relay from TMP does not revoke it on the relay.
+
 ## Secure relay option — Android 0.21.0
 
 The app adds an experimental adapter for [wake-relay revision 1-draft.1](wake-relay-protocol.md). It uses HTTPS, an explicitly enrolled SPKI key pin, certificate validity checks and a dedicated wake-only token. The stock adapter below remains available without migrating its password or trust automatically. Stock RecoveryGateway does not implement the secure interface.
 
 1. Obtain a client credential through the relay's trusted provisioning process. Grant only the intended physical adapter MACs. Keep its token private; the app never needs the dashboard password for this option.
-2. Select the PC, open **Settings > Wake relay > Add a relay**, and choose **Secure wake relay (experimental)**.
-3. Enter a name and at least one HTTPS IPv4 origin: **Local HTTPS address** and/or **Remote HTTPS address**. Include the service's port, for example `https://192.168.1.20:9443`. DNS names, URL credentials, paths, query strings and fragments are not supported by this initial transport. A generic remote IPv4 service is allowed; it is not restricted to Tailscale.
+2. Select the PC, open **Settings > Wake relay > Add a relay**, and choose **TMP-compatible relay**.
+3. Enter a name and at least one HTTPS IPv4 origin: **Home-network HTTPS address** and/or **Tailscale HTTPS address**. Include the service's port, for example `https://192.168.1.20:9443`. DNS names, URL credentials, paths, query strings and fragments are not supported by this initial transport. A generic remote IPv4 service is allowed; it is not restricted to Tailscale.
 4. Paste **Wake credential JSON** from trusted provisioning. Required fields are `relay_id`, `spki_sha256` (64 lowercase hex characters) and `token` (32–128 ASCII token characters). Do not paste a relay private key. The existing experimental enrollment envelope `wake-relay-enrollment-1-experimental`, revision `1-draft.1`, can also carry those fields; optional certificate, client ID and MAC metadata are not required by the wire protocol. This is manual import, not QR enrollment or automatic trust discovery.
 5. Enter the MAC of the target PC's wake-capable physical adapter; an existing verified local wake MAC is prefilled where available. Use the adapter proven to wake that PC, whether Ethernet or supported Wi-Fi. Select **Test relay connection**, then **Save**. The non-waking test checks identity, protocol and token, not target permission. A relay with only info/wake works without a dashboard or target-list API; permission is enforced by the relay when waking.
 

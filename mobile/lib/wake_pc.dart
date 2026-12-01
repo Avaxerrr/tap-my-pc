@@ -15,14 +15,14 @@ Future<void> wakePc(
     final relay = saved.where((r) => r.id == binding.relayId).firstOrNull;
     if (relay == null) {
       throw const WakeRelayException(
-        'The saved wake relay is unavailable. Configure Wake relay in Settings.',
+        'The saved wake device is unavailable. Configure Wake PC in Settings.',
       );
     }
     try {
       relayMac(binding.mac);
     } on FormatException {
       throw const WakeRelayException(
-        'Check the saved relay target in Settings.',
+        'Check the saved wake device target in Settings.',
       );
     }
     if (relay.isSecure) {
@@ -34,9 +34,7 @@ Future<void> wakePc(
   }
   final local = profile.effectiveWakeOnLan;
   if (local == null) {
-    throw const WakeRelayException(
-      'Set up local Wake-on-LAN or a wake relay in Settings.',
-    );
+    throw const WakeRelayException('Configure Wake PC in Settings.');
   }
   await local.send();
 }

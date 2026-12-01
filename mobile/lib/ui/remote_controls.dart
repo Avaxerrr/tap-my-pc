@@ -453,7 +453,7 @@ class _PowerControlsState extends State<PowerControls> {
         SectionCard(
           title: 'Power',
           subtitle: !widget.wakeConfigured
-              ? 'Configure Wake-on-LAN or a wake relay in Settings.'
+              ? 'Configure Wake PC in Settings.'
               : widget.status != null
               ? 'Wake PC becomes available when this PC is offline.'
               : null,
