@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -25,6 +26,90 @@ void main() {
     'pc-token',
   );
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+  testWidgets(
+    'pending file import locks route changes and releases on cancel or error',
+    (tester) async {
+      const channel = MethodChannel('dev.tapmypc/relay_enrollment');
+      var pending = Completer<String?>();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) => pending.future);
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showDialog<WakeRelayEdit>(
+                context: context,
+                builder: (_) => const WakeRelayEditor(profile: pc),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Direct local Wi-Fi'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add a relay…').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Import enrollment file'));
+      await tester.tap(find.text('Import enrollment file'));
+      await tester.pump();
+      for (final dropdown in tester.widgetList<DropdownButtonFormField<String>>(
+        find.byType(DropdownButtonFormField<String>),
+      )) {
+        expect(
+          dropdown.onChanged,
+          isNull,
+          reason:
+              'A slow provider must not allow retargeting the pending import',
+        );
+      }
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save'))
+            .onPressed,
+        isNull,
+      );
+      expect(await const WakeRelayStore().load(), isEmpty);
+      pending.complete(null);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<DropdownButtonFormField<String>>(
+              find.byType(DropdownButtonFormField<String>).first,
+            )
+            .onChanged,
+        isNotNull,
+      );
+      expect(await const WakeRelayStore().load(), isEmpty);
+      pending = Completer<String?>();
+      await tester.ensureVisible(find.text('Import enrollment file'));
+      await tester.tap(find.text('Import enrollment file'));
+      await tester.pump();
+      pending.completeError(
+        PlatformException(code: 'read', message: 'fixture failure'),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Could not import enrollment.'),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<DropdownButtonFormField<String>>(
+              find.byType(DropdownButtonFormField<String>).first,
+            )
+            .onChanged,
+        isNotNull,
+      );
+      expect(await const WakeRelayStore().load(), isEmpty);
+    },
+  );
   testWidgets(
     'relay settings require a successful non-waking test and explicit target',
     (tester) async {

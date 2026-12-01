@@ -108,6 +108,8 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
   });
 
   Future<void> importEnrollment({required bool scan}) async {
+    if (busy) return;
+    setState(() => busy = true);
     try {
       WakeRelayEnrollment? imported;
       if (scan) {
@@ -122,6 +124,9 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
         if (raw != null) imported = WakeRelayEnrollment.parse(raw);
       }
       if (!mounted || imported == null) return;
+      // The modal review now owns interaction. Stop the loading indicator
+      // underneath it; no editor controls can be changed through the dialog.
+      setState(() => busy = false);
       final known = widget.profile.effectiveWakeOnLan?.mac;
       final selected = await reviewRelayEnrollment(
         context,
@@ -153,6 +158,8 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
               : 'Could not import enrollment. Choose the relay’s JSON file, scan its QR, or enter details manually.';
         });
       }
+    } finally {
+      if (mounted) setState(() => busy = false);
     }
   }
 
