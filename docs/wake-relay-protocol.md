@@ -50,6 +50,12 @@ Transmit tokens only in `Authorization: Bearer <token>` after verifying TLS; nev
 
 The credential grants only connection checks, sending wake to explicitly permitted MACs, and optionally reading permitted target records. It cannot grant dashboard login, change target permissions, replace the address book, alter Wi-Fi/VPN settings, update firmware, issue credentials, or read other administrator data. Permission enforcement belongs on the relay, on every endpoint; hiding app buttons is insufficient.
 
+## Optional TapMyPC enrollment envelope
+
+Android 0.22.0 can scan or select a UTF-8 JSON enrollment of at most 8 KiB. The wrapper is separate from the wake request protocol and uses `format: "wake-relay-enrollment-1-experimental"`, `revision: "1-draft.1"`, and required `relay_id`, `spki_sha256`, `token`. Optional `name` (up to 64 characters), `local_endpoint`, `remote_endpoint` (numeric HTTPS IPv4 origins), and `macs` (up to twelve distinct unicast adapter MACs) simplify reviewed setup. `client_id` and public certificate metadata may be included. Never include a private key.
+
+Both endpoints may be absent from an export for compatibility with older USB enrollment; the user must supply at least one before testing/saving a relay. The client reviews target hints rather than silently replacing a known PC adapter. Parsing/scanning must not transmit credentials, issue wake, or persist changes. A separate verified preflight precedes saving. Export requires trusted provisioning; the file/QR contains a bearer secret and must not appear in logs, ordinary status responses or unencrypted dashboard pages. The wrapper does not require other relay implementations to use USB, a button, a dashboard, or the same internal key-generation process.
+
 ## Draft wire interface
 
 Use the versioned base path `/wake-relay/v1`. All examples contain fictional identifiers. Clients require protocol major 1 and exact draft revision agreement during experiments; draft compatibility must not be inferred from the path alone. Incompatible stable versions require a new major path. Draft revision is independent of app/firmware versions.

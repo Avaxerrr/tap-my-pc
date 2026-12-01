@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tapmypc_mobile/connection.dart';
@@ -149,6 +150,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add a relay…').last);
     await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.text('Advanced: enter or edit details manually'),
+    );
+    await tester.tap(find.text('Advanced: enter or edit details manually'));
+    await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextField, 'Relay name'),
       'Independent',
@@ -166,7 +172,7 @@ void main() {
       }),
     );
     await tester.enterText(
-      find.widgetWithText(TextField, 'PC Ethernet MAC address'),
+      find.widgetWithText(TextField, 'PC wake adapter MAC address'),
       '02:10:20:30:40:50',
     );
     await tester.ensureVisible(find.text('Test relay connection'));
@@ -230,4 +236,97 @@ void main() {
     expect(result!.binding!.relayId, 'saved');
     expect((await const WakeRelayStore().load()).single.password, 'password');
   });
+  testWidgets(
+    'file import requires review and preflight before secure storage',
+    (tester) async {
+      const channel = MethodChannel('dev.tapmypc/relay_enrollment');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            channel,
+            (call) async => jsonEncode({
+              'format': 'wake-relay-enrollment-1-experimental',
+              'revision': '1-draft.1',
+              'name': 'Imported helper',
+              'relay_id': 'helper-identity',
+              'spki_sha256': 'a' * 64,
+              'token': 'b' * 64,
+              'local_endpoint': 'https://192.168.1.20:9443',
+              'macs': ['02:10:20:30:40:50'],
+            }),
+          );
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null),
+      );
+      var checks = 0;
+      final client = SecureWakeRelay(
+        request: (config, endpoint, local, body) async {
+          checks++;
+          expect(local, true);
+          expect(body, isNull);
+          return RelayReply(
+            200,
+            jsonEncode({
+              'protocol': 'wake-relay',
+              'major': 1,
+              'revision': '1-draft.1',
+              'relay_id': config.relayIdentity,
+              'features': [],
+              'target_types': ['mac'],
+              'max_packet_burst': 3,
+            }),
+          );
+        },
+      );
+      WakeRelayEdit? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => result = await showDialog<WakeRelayEdit>(
+                context: context,
+                builder: (_) =>
+                    WakeRelayEditor(profile: pc, secureClient: client),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Direct local Wi-Fi'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add a relay…').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Import enrollment file'));
+      await tester.tap(find.text('Import enrollment file'));
+      await tester.pumpAndSettle();
+      expect(find.text('Review relay enrollment'), findsOneWidget);
+      expect(checks, 0);
+      expect(await const WakeRelayStore().load(), isEmpty);
+      await tester.tap(find.byType(DropdownButtonFormField<String>).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('02:10:20:30:40:50').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use enrollment'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(await const WakeRelayStore().load(), isEmpty);
+      expect(checks, 0);
+      await tester.ensureVisible(find.text('Test relay connection'));
+      await tester.tap(find.text('Test relay connection'));
+      await tester.pumpAndSettle();
+      expect(checks, 1);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      final saved = (await const WakeRelayStore().load()).single;
+      expect(saved.name, 'Imported helper');
+      expect(saved.localEndpoint, 'https://192.168.1.20:9443');
+      expect(saved.token, 'b' * 64);
+      expect(result!.binding!.relayId, saved.id);
+      expect(result!.binding!.mac, '02:10:20:30:40:50');
+    },
+  );
 }

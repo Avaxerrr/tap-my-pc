@@ -20,6 +20,16 @@ After one endpoint passes, exactly one wake POST is attempted there. No other en
 
 Only the explicit SPKI enrollment trust profile is implemented here; platform-PKI and DNS endpoint profiles, optional target listing, QR import, automatic renewal/key rotation management and stable interoperability certification are pending. The compatible prototype now supports physically authorized USB same-key renewal, with an explicit relay restart to apply it. Existing app pin/token enrollment remains valid; this is a manual maintenance procedure, not automatic renewal or unattended lifecycle management. Provisioning/administration remain relay responsibilities, outside the app.
 
+## Guided enrollment — Android 0.22.0
+
+For a compatible relay that exports enrollment, choose **Add a relay > Secure wake relay (experimental)**, then **Scan enrollment QR** or **Import enrollment file**. Scan directly from the trusted relay, or select its UTF-8 JSON file using Android's document picker. Enrollment is limited to 8 KiB. Review the relay name, local/remote addresses and target MAC, then choose **Use enrollment**. Importing neither contacts the relay nor stores credentials. A separate **Test relay connection** must succeed before **Save** stores the profile and associates it with the selected PC.
+
+If the enrollment does not include the PC's known adapter, TMP requires an explicit target selection and shows a warning. MAC metadata is only a hint; the relay enforces actual permission on every wake. Older USB enrollment files without addresses remain supported: enter at least one address afterward. **Advanced: enter or edit details manually** retains manual setup and editing. Existing saved relays retain their credentials and bindings. The help button explains protocols, addresses, revocation and power-state limitations.
+
+The optional enrollment envelope uses the existing format/revision and adds `name`, `local_endpoint`, `remote_endpoint` and `macs` hints. Compatible relays may implement export through a dashboard, CLI or another trusted provisioning process. No dashboard API or physical-button behavior is required by the core wake protocol. Another relay's arbitrary QR or API is not automatically compatible.
+
+The experimental reference board firmware 3.1.3-secure-wake.5 provides administrator sign-in, BOOT-authorized issuance, QR/file export, grant listing and administrator-only revocation without BOOT. It is linked from the original HTTP dashboard but never returns the new credential over that HTTP page. These controls were checked on the reference board; an Android upgrade alone does not add them to older relay firmware. Certificate status and manual renewal guidance are included; automatic or dashboard certificate renewal is not implemented.
+
 ## Understanding the secure setup fields
 
 The two protocol choices support different relay APIs. **RecoveryGateway 3.x (legacy)** uses the existing administrator-session API. **Secure wake relay (experimental)** uses the custom draft HTTPS API and a separate wake-only token. The secure protocol is independent of hardware, but another device must implement that API or use a supported adapter; an arbitrary wake server is not automatically compatible. The protocol selector is locked for an existing saved relay to prevent changing its authentication type in place. This does not disable the relay.
@@ -28,9 +38,9 @@ Both HTTPS address fields identify the relay, not the sleeping PC. The local add
 
 The credential JSON bundles three required values: a secret `token`, the expected `relay_id`, and the public-key fingerprint `spki_sha256`. JSON is an enrollment container, not a security mechanism or an industry-wide enrollment standard. Treat the entire file as secret because it includes the token. Public certificate and target metadata may accompany it; the relay's private key must never be imported into the phone. The board enforces the credential's allowed target MACs independently of editable app fields.
 
-Credential issuance and revocation belong to the relay implementation. The current experimental board implementation uses physical USB plus button authorization and does not expose secure credential management in its existing administrator dashboard. The wake credential allows authenticated service information and authorized wake requests, not dashboard settings changes. Removing a credential from TMP does not revoke it on the relay.
+Credential issuance and revocation belong to the relay implementation. The experimental reference board supports HTTPS administrator management as described above and retains its physical USB enrollment path. The wake credential allows authenticated service information and authorized wake requests, not dashboard settings changes. Removing a credential from TMP does not revoke it on the relay.
 
-Dashboard credential issuance/export, QR enrollment and guided certificate maintenance are proposed usability improvements, not delivered features. Existing manual enrollment and the draft protocol remain the working baseline. No new dashboard-management permissions are granted by that proposal.
+Android 0.22.0 implements reviewed QR/file import and setup help. Board dashboard management is a separate firmware capability; no dashboard-management permission is added to wake tokens. Manual enrollment and the existing draft wake API remain compatible.
 
 ## Legacy RecoveryGateway setup
 
@@ -147,3 +157,15 @@ A separate wake-only credential was restricted to the home desktop's owner-confi
 Following the local Wi-Fi/Tailscale-off and cellular/Tailscale-on Sleep-test instructions, the owner reported that the desktop woke in both scenarios. The owner additionally reported successful Hibernate wake and unsuccessful shutdown wake in the current configuration. The Hibernate and shutdown reports did not specify the phone route. These are owner-confirmed physical results, without independent packet capture, bearer-network verification, wake-source attribution or exact timing. Explicit TMP reconnection confirmation was not supplied for these desktop results. The earlier laptop Hibernate failure is a separate hardware/configuration result.
 
 Use Sleep or Hibernate for this tested desktop configuration. Successful wake does not establish unattended relay reliability, automatic certificate renewal, or interoperability with other relay implementations. No firmware change was needed for this home setup and verification.
+
+
+## Guided enrollment hardware evidence — December 1, 2026
+
+After a fresh full-flash backup and matching-application rollback check, only the reference board application was updated to 3.1.3-secure-wake.5. Device write-hash acknowledgement and running version were checked. Existing network settings, target address book, Tailscale identity, relay identity/key pin and all three pre-existing grants were preserved. Existing phone enrollment passed its local non-waking check without re-pairing.
+
+The actual HTTPS dashboard accepted administrator challenge-response sign-in and rejected wake tokens and a real legacy HTTP session cookie as management authentication. Anonymous access, foreign Origin, invalid MACs and issuance without BOOT were rejected. With owner BOOT confirmation, one separate fictional-target grant was created through the actual browser UI. Its displayed QR independently decoded to the same exported enrollment, and Android's system document picker imported the file into the normal app review. TMP warned that the fictional MAC did not match the selected PC; the review was cancelled without saving or changing the production binding. The test credential was then revoked through the actual dashboard with BOOT released; it returned HTTP 401 while every original credential remained accepted. The temporary phone file was removed.
+
+No real wake or PC power commands were sent for this management validation. These checks do not establish renewed power-cycle/revocation persistence, remote management paths, comprehensive concurrent-client testing or long unattended reliability. Certificate renewal remains manual.
+
+
+Subsequently, the owner confirmed successful phone-camera QR scanning and saving the newly issued credential in TMP. This is owner-confirmed enrollment/save rather than independently captured camera logs or a fresh physical wake test using that replacement credential.

@@ -21,6 +21,7 @@ import java.util.ArrayDeque
 
 class MainActivity : FlutterActivity() {
     private var bluetoothBridge: BluetoothBridge? = null
+    private var relayEnrollmentFiles: RelayEnrollmentFiles? = null
     private var homeScreen: MethodChannel? = null
     private var sink: EventChannel.EventSink? = null
     private var listener: NsdManager.DiscoveryListener? = null
@@ -35,6 +36,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         registerWakeOnLan(applicationContext, flutterEngine)
         registerWakeRelay(applicationContext, flutterEngine)
+        relayEnrollmentFiles = RelayEnrollmentFiles(this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.tapmypc/relay_enrollment"))
         homeScreen = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.tapmypc/home_screen").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -208,5 +210,9 @@ class MainActivity : FlutterActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (bluetoothBridge?.permissionResponse(requestCode, grantResults) != true) super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
-    override fun onDestroy() { bluetoothBridge?.close(); stopDiscovery(); sink = null; super.onDestroy() }
+    @Deprecated("Legacy system document picker callback")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (relayEnrollmentFiles?.activityResult(requestCode, resultCode, data) != true) super.onActivityResult(requestCode, resultCode, data)
+    }
+    override fun onDestroy() { relayEnrollmentFiles?.close(); bluetoothBridge?.close(); stopDiscovery(); sink = null; super.onDestroy() }
 }

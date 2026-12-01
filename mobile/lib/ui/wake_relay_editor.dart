@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'dart:convert';
+import 'package:flutter/services.dart';
 
 import '../connection.dart';
 import '../wake_relay.dart';
 import '../secure_wake_relay.dart';
+import '../wake_relay_enrollment.dart';
+import 'wake_relay_enrollment_page.dart';
 
 class WakeRelayEdit {
   final WakeRelayBinding? binding;
@@ -43,6 +46,8 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
   String? mac;
   String? message;
   bool busy = true, failed = false;
+  bool manualDetails = false;
+  WakeRelayEnrollment? enrollment;
 
   @override
   void initState() {
@@ -74,6 +79,8 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
   void select(String value) {
     choice = value;
     final saved = relays.where((r) => r.id == value).firstOrNull;
+    manualDetails = saved != null;
+    enrollment = null;
     name.text = saved?.name ?? '';
     address.text = saved?.endpoint ?? '';
     password.text = saved?.password ?? '';
@@ -99,6 +106,77 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
     targets = null;
     message = null;
   });
+
+  Future<void> importEnrollment({required bool scan}) async {
+    try {
+      WakeRelayEnrollment? imported;
+      if (scan) {
+        imported = await Navigator.push<WakeRelayEnrollment>(
+          context,
+          MaterialPageRoute(builder: (_) => const ScanWakeRelayPage()),
+        );
+      } else {
+        final raw = await const MethodChannel(
+          'dev.tapmypc/relay_enrollment',
+        ).invokeMethod<String>('pickEnrollment');
+        if (raw != null) imported = WakeRelayEnrollment.parse(raw);
+      }
+      if (!mounted || imported == null) return;
+      final known = widget.profile.effectiveWakeOnLan?.mac;
+      final selected = await reviewRelayEnrollment(
+        context,
+        imported,
+        pcName: widget.profile.name,
+        knownMac: known,
+      );
+      if (!mounted || selected == null) return;
+      setState(() {
+        enrollment = imported;
+        name.text = imported!.name;
+        localAddress.text = imported.localEndpoint;
+        address.text = imported.remoteEndpoint;
+        credential.text = imported.credentialJson();
+        targetMac.text = selected;
+        targets = null;
+        failed = false;
+        manualDetails =
+            imported.localEndpoint.isEmpty && imported.remoteEndpoint.isEmpty;
+        message =
+            'Enrollment imported. Review the adapter MAC, then test the connection and save. No wake sent.';
+      });
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          failed = true;
+          message = error is FormatException
+              ? error.message
+              : 'Could not import enrollment. Choose the relay’s JSON file, scan its QR, or enter details manually.';
+        });
+      }
+    }
+  }
+
+  void help() => showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Wake relay setup'),
+      scrollable: true,
+      content: const Text(
+        'Secure wake relay uses a separate wake-only credential. RecoveryGateway legacy uses its dashboard administrator password. The relay must implement the selected protocol; changing hardware alone does not make it compatible.\n\n'
+        'On a compatible relay, open secure Wake access, sign in as administrator, choose allowed PC adapters and create access. If that implementation requires physical approval, hold BOOT after startup. Scan the resulting QR or import its enrollment file here. Older USB enrollment files and manual entry remain supported.\n\n'
+        'Local and remote HTTPS addresses both belong to the relay, not the PC. Each is optional, but at least one is required. Local uses home Wi-Fi; a Tailscale remote address requires Tailscale.\n\n'
+        'Use the selected PC’s wake-capable Wi-Fi or Ethernet MAC. Test connection does not wake it or prove target permission. After saving, test a supported power state.\n\n'
+        'Treat QR codes and enrollment files as secrets. Removing a relay from TMP does not revoke its credential on the device.\n\n'
+        'Experimental means the secure interface is a custom draft. The protocol is locked on saved relay profiles to avoid changing credential types accidentally.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
   WakeRelayConfig configuration() {
     if (name.text.trim().isEmpty || name.text.trim().length > 64) {
       throw const FormatException(
@@ -308,7 +386,16 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
   Widget build(BuildContext context) => PopScope(
     canPop: !busy,
     child: AlertDialog(
-      title: const Text('Wake relay'),
+      title: Row(
+        children: [
+          const Expanded(child: Text('Wake relay')),
+          IconButton(
+            onPressed: busy ? null : help,
+            tooltip: 'Wake relay setup help',
+            icon: const Icon(Icons.help_outline),
+          ),
+        ],
+      ),
       scrollable: true,
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
       content: SizedBox(
@@ -390,71 +477,113 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
                         password.clear();
                         credential.clear();
                         localAddress.clear();
+                        manualDetails = false;
+                        enrollment = null;
                       }),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: name,
-                enabled: !busy,
-                onChanged: changed,
-                decoration: const InputDecoration(labelText: 'Relay name'),
-                maxLength: 64,
-              ),
-              const SizedBox(height: 12),
-              if (kind == WakeRelayConfig.secureProtocol) ...[
+              if (kind == WakeRelayConfig.secureProtocol &&
+                  choice == 'new') ...[
+                const SizedBox(height: 12),
+                const Text(
+                  'Import access from your trusted relay’s secure dashboard. Its QR or file includes the credential, identity and available addresses.',
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: busy ? null : () => importEnrollment(scan: true),
+                  icon: const Icon(Icons.qr_code_scanner),
+                  label: const Text('Scan enrollment QR'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: busy ? null : () => importEnrollment(scan: false),
+                  icon: const Icon(Icons.file_open_outlined),
+                  label: const Text('Import enrollment file'),
+                ),
+              ],
+              if (kind == WakeRelayConfig.secureProtocol && !manualDetails) ...[
+                if (enrollment != null) ...[
+                  const SizedBox(height: 12),
+                  Text('Relay: ${name.text}'),
+                  Text(
+                    'Local: ${localAddress.text.isEmpty ? 'Not supplied' : localAddress.text}',
+                  ),
+                  Text(
+                    'Remote: ${address.text.isEmpty ? 'Not supplied' : address.text}',
+                  ),
+                ],
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () => setState(() => manualDetails = true),
+                  child: const Text('Advanced: enter or edit details manually'),
+                ),
+              ],
+              if (kind != WakeRelayConfig.secureProtocol || manualDetails) ...[
+                const SizedBox(height: 12),
                 TextField(
-                  controller: localAddress,
+                  controller: name,
+                  enabled: !busy,
+                  onChanged: changed,
+                  decoration: const InputDecoration(labelText: 'Relay name'),
+                  maxLength: 64,
+                ),
+                const SizedBox(height: 12),
+                if (kind == WakeRelayConfig.secureProtocol) ...[
+                  TextField(
+                    controller: localAddress,
+                    enabled: !busy,
+                    onChanged: changed,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    keyboardType: TextInputType.url,
+                    decoration: const InputDecoration(
+                      labelText: 'Local HTTPS address (optional)',
+                      hintText: 'https://192.168.1.20:9443',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                TextField(
+                  controller: address,
                   enabled: !busy,
                   onChanged: changed,
                   autocorrect: false,
                   enableSuggestions: false,
                   keyboardType: TextInputType.url,
-                  decoration: const InputDecoration(
-                    labelText: 'Local HTTPS address (optional)',
-                    hintText: 'https://192.168.1.20:9443',
+                  decoration: InputDecoration(
+                    labelText: kind == WakeRelayConfig.secureProtocol
+                        ? 'Remote HTTPS address (optional)'
+                        : 'Relay Tailscale address',
+                    hintText: kind == WakeRelayConfig.secureProtocol
+                        ? 'https://100.80.90.100:9443'
+                        : '100.80.90.100 or http://100.80.90.100:80',
                   ),
                 ),
                 const SizedBox(height: 12),
+                TextField(
+                  controller: kind == WakeRelayConfig.secureProtocol
+                      ? credential
+                      : password,
+                  enabled: !busy,
+                  onChanged: changed,
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: InputDecoration(
+                    labelText: kind == WakeRelayConfig.secureProtocol
+                        ? 'Wake credential JSON'
+                        : 'Relay password',
+                  ),
+                  maxLength: kind == WakeRelayConfig.secureProtocol
+                      ? 8192
+                      : 256,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  kind == WakeRelayConfig.secureProtocol
+                      ? 'Import only from trusted provisioning, such as physical USB enrollment. The credential includes the relay identity and a wake-only token. At least one address is required. Local Wi-Fi works without Tailscale; a remote tailnet address needs Tailscale. Editing a shared relay affects every PC using it.'
+                      : 'Connect Tailscale first. This adapter uses HTTP inside the VPN and the relay’s administrator account. Its password is separate from PC pairing. Editing a shared relay affects every PC using it.',
+                ),
               ],
-              TextField(
-                controller: address,
-                enabled: !busy,
-                onChanged: changed,
-                autocorrect: false,
-                enableSuggestions: false,
-                keyboardType: TextInputType.url,
-                decoration: InputDecoration(
-                  labelText: kind == WakeRelayConfig.secureProtocol
-                      ? 'Remote HTTPS address (optional)'
-                      : 'Relay Tailscale address',
-                  hintText: kind == WakeRelayConfig.secureProtocol
-                      ? 'https://100.80.90.100:9443'
-                      : '100.80.90.100 or http://100.80.90.100:80',
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: kind == WakeRelayConfig.secureProtocol
-                    ? credential
-                    : password,
-                enabled: !busy,
-                onChanged: changed,
-                obscureText: true,
-                autocorrect: false,
-                enableSuggestions: false,
-                decoration: InputDecoration(
-                  labelText: kind == WakeRelayConfig.secureProtocol
-                      ? 'Wake credential JSON'
-                      : 'Relay password',
-                ),
-                maxLength: kind == WakeRelayConfig.secureProtocol ? 8192 : 256,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                kind == WakeRelayConfig.secureProtocol
-                    ? 'Import only from trusted provisioning, such as physical USB enrollment. The credential includes the relay identity and a wake-only token. At least one address is required. Local Wi-Fi works without Tailscale; a remote tailnet address needs Tailscale. Editing a shared relay affects every PC using it.'
-                    : 'Connect Tailscale first. This adapter uses HTTP inside the VPN and the relay’s administrator account. Its password is separate from PC pairing. Editing a shared relay affects every PC using it.',
-              ),
               if (kind == WakeRelayConfig.secureProtocol) ...[
                 const SizedBox(height: 12),
                 TextField(
@@ -463,7 +592,7 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
                   autocorrect: false,
                   enableSuggestions: false,
                   decoration: const InputDecoration(
-                    labelText: 'PC Ethernet MAC address',
+                    labelText: 'PC wake adapter MAC address',
                     helperText: 'Must be permitted by this wake credential.',
                   ),
                 ),
