@@ -2,7 +2,7 @@
 
 ## Versions and QR visibility
 
-Current development versions are Windows desktop/API **0.19.16 (build 56)** and Android **0.23.1 (build 71)**. Open **About TapMyPC** in the Windows **Configure** drawer or Android **Settings** to copy version information, read the setup guide, view third-party licenses, or open the GitHub repository. Android includes the connected PC host version when available. The Android PC picker shows a green dot for connected or available PCs and a gray dot when a PC is unavailable. The phone learns wake settings from Windows 0.9.0 and newer and supports manual settings with earlier builds.
+Current development versions are Windows desktop/API **0.19.16 (build 56)** and Android **0.23.2 (build 72)**. Open **About TapMyPC** in the Windows **Configure** drawer or Android **Settings** to copy version information, read the setup guide, view third-party licenses, or open the GitHub repository. Android includes the connected PC host version when available. The Android PC picker shows a green dot for connected or available PCs and a gray dot when a PC is unavailable. The phone learns wake settings from Windows 0.9.0 and newer and supports manual settings with earlier builds.
 
 Windows 0.19.16 fixes managed firewall cleanup when Windows COM reports an unset service as null. Live Windows validation exposed the mismatch; the production script now normalizes null service/remote-port fields, with a regression test against that exact script. Targeted validation now includes real elevated rule replacement/cleanup, interrupted-journal recovery, physical LAN/Tailscale viewer/audio revocation and stalled-reader cancellation.
 
@@ -95,6 +95,8 @@ Use a network you control for initial pairing. For access from another network o
 For Android **Stats**, update the Windows TapMyPC host and run PC Stats Tray 0.7.1 or newer. Select **Show Stats → Local apps** and keep the default port, 4587. [Hardware monitoring](monitoring-integration.md)
 
 ## Android Wake-on-LAN
+
+Use the dedicated [Wake PC setup guide](wake-settings.md) for current direct and wake-device instructions. Android 0.23.2 opens it directly from **Wake PC setup guide** in the app.
 
 Android 0.23.1 calls the sender a wake device. **Compatibility type** offers **TMP-compatible device** and **RecoveryGateway**. TMP-compatible setup uses **Home-network address** and **Remote address** (HTTPS IPv4), with Tailscale as an example; RecoveryGateway still requires **Tailscale address**. This is a terminology change, not a new VPN integration.
 

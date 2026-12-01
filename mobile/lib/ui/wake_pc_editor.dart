@@ -181,19 +181,19 @@ class _WakePcEditorState extends State<WakePcEditor> {
     try {
       await const MethodChannel(
         'dev.tapmypc/app',
-      ).invokeMethod<void>('openRepository');
+      ).invokeMethod<void>('openWakeGuide');
     } on PlatformException {
       if (mounted) {
         setState(() {
           failed = true;
-          message = 'Could not open the repository. Try again.';
+          message = 'Could not open the Wake PC guide. Try again.';
         });
       }
     } on MissingPluginException {
       if (mounted) {
         setState(() {
           failed = true;
-          message = 'Could not open the repository. Try again.';
+          message = 'Could not open the Wake PC guide. Try again.';
         });
       }
     }
@@ -224,10 +224,10 @@ class _WakePcEditorState extends State<WakePcEditor> {
           TextButton.icon(
             onPressed: openGuides,
             icon: const Icon(Icons.open_in_new),
-            label: const Text('Setup & compatibility guides'),
+            label: const Text('Wake PC setup guide'),
           ),
           const Text(
-            'Opens the TMP repository for now.',
+            'Includes setup steps and device compatibility requirements.',
             style: TextStyle(fontSize: 12),
           ),
         ],
@@ -889,7 +889,7 @@ class _WakePcEditorState extends State<WakePcEditor> {
             TextButton.icon(
               onPressed: busy ? null : openGuides,
               icon: const Icon(Icons.open_in_new, size: 16),
-              label: const Text('Setup & compatibility guides'),
+              label: const Text('Wake PC setup guide'),
             ),
             if (relays.any((r) => r.id == choice))
               TextButton(

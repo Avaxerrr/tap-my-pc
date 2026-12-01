@@ -28,7 +28,7 @@ void main() {
   );
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
   testWidgets(
-    'saved secure access stays compact and links to repository guidance on small screens',
+    'saved secure access stays compact and links to the dedicated guide on small screens',
     (tester) async {
       tester.view.physicalSize = const Size(320, 740);
       tester.view.devicePixelRatio = 1;
@@ -123,10 +123,10 @@ void main() {
             .text,
         '02:10:20:30:40:50',
       );
-      await tester.ensureVisible(find.text('Setup & compatibility guides'));
-      await tester.tap(find.text('Setup & compatibility guides'));
+      await tester.ensureVisible(find.text('Wake PC setup guide'));
+      await tester.tap(find.text('Wake PC setup guide'));
       await tester.pumpAndSettle();
-      expect(calls.single.method, 'openRepository');
+      expect(calls.single.method, 'openWakeGuide');
       expect(calls.single.arguments, isNull);
       await tester.ensureVisible(find.byTooltip('Wake PC setup help'));
       await tester.tap(find.byTooltip('Wake PC setup help'));
@@ -135,15 +135,20 @@ void main() {
         find.textContaining('The TMP-compatible interface is still a draft'),
         findsOneWidget,
       );
-      expect(find.text('Opens the TMP repository for now.'), findsOneWidget);
+      expect(
+        find.text(
+          'Includes setup steps and device compatibility requirements.',
+        ),
+        findsOneWidget,
+      );
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
       failGuide = true;
-      await tester.ensureVisible(find.text('Setup & compatibility guides'));
-      await tester.tap(find.text('Setup & compatibility guides'));
+      await tester.ensureVisible(find.text('Wake PC setup guide'));
+      await tester.tap(find.text('Wake PC setup guide'));
       await tester.pumpAndSettle();
       expect(
-        find.text('Could not open the repository. Try again.'),
+        find.text('Could not open the Wake PC guide. Try again.'),
         findsOneWidget,
       );
       await tester.tap(find.text('Back'));

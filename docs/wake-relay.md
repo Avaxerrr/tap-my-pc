@@ -1,5 +1,7 @@
 # Wake relay integration
 
+For current step-by-step instructions, use the [Wake PC setup guide](wake-settings.md). This page also retains adapter design details and version history.
+
 Android 0.20.0 implements configurable wake relays with an initial RecoveryGateway-compatible adapter. The generic hardware-independent wire contract remains a draft; no universal relay API is claimed. The tested firmware baseline is RecoveryGateway 3.1.3. Other APIs require a supported adapter.
 
 ## Wake-device labels — Android 0.23.1

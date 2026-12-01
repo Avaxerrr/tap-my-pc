@@ -65,11 +65,11 @@ class MainActivity : FlutterActivity() {
                     @Suppress("DEPRECATION")
                     val number = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else info.versionCode.toLong()
                     result.success(mapOf("version" to info.versionName, "build" to number.toString()))
-                } else if (call.method == "openDeveloperProfile" || call.method == "openRepository") {
-                    val url = if (call.method == "openRepository") {
-                        "https://github.com/Avaxerrr/tap-my-pc"
-                    } else {
-                        "https://github.com/Avaxerrr"
+                } else if (call.method == "openDeveloperProfile" || call.method == "openRepository" || call.method == "openWakeGuide") {
+                    val url = when (call.method) {
+                        "openWakeGuide" -> "https://github.com/Avaxerrr/tap-my-pc/blob/main/docs/wake-settings.md"
+                        "openRepository" -> "https://github.com/Avaxerrr/tap-my-pc"
+                        else -> "https://github.com/Avaxerrr"
                     }
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
