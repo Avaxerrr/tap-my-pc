@@ -2,7 +2,25 @@
 
 Android 0.20.0 implements configurable wake relays with an initial RecoveryGateway-compatible adapter. The generic hardware-independent wire contract remains a draft; no universal relay API is claimed. The tested firmware baseline is RecoveryGateway 3.1.3. Other APIs require a supported adapter.
 
-## Configure Android
+## Secure relay option — Android 0.21.0 candidate
+
+The app adds an experimental adapter for [wake-relay revision 1-draft.1](wake-relay-protocol.md). It uses HTTPS, an explicitly enrolled SPKI key pin, certificate validity checks and a dedicated wake-only token. The stock adapter below remains available without migrating its password or trust automatically. Stock RecoveryGateway does not implement the secure interface.
+
+1. Obtain a client credential through the relay's trusted provisioning process. Grant only the intended physical adapter MACs. Keep its token private; the app never needs the dashboard password for this option.
+2. Select the PC, open **Settings > Wake relay > Add a relay**, and choose **Secure wake relay (experimental)**.
+3. Enter a name and at least one HTTPS IPv4 origin: **Local HTTPS address** and/or **Remote HTTPS address**. Include the service's port, for example `https://192.168.1.20:9443`. DNS names, URL credentials, paths, query strings and fragments are not supported by this initial transport. A generic remote IPv4 service is allowed; it is not restricted to Tailscale.
+4. Paste **Wake credential JSON** from trusted provisioning. Required fields are `relay_id`, `spki_sha256` (64 lowercase hex characters) and `token` (32–128 ASCII token characters). Do not paste a relay private key. The existing experimental enrollment envelope `wake-relay-enrollment-1-experimental`, revision `1-draft.1`, can also carry those fields; optional certificate, client ID and MAC metadata are not required by the wire protocol. This is manual import, not QR enrollment or automatic trust discovery.
+5. Enter the MAC of the target PC's wake-capable physical adapter; an existing verified local wake MAC is prefilled where available. Use the adapter proven to wake that PC, whether Ethernet or supported Wi-Fi. Select **Test relay connection**, then **Save**. The non-waking test checks identity, protocol and token, not target permission. A relay with only info/wake works without a dashboard or target-list API; permission is enforced by the relay when waking.
+
+Each wake snapshots its configuration and checks the awake relay's local address first, using connected Wi-Fi rather than requiring Tailscale. With a VPN active, normal Android routing is used only when its route table leaves that local destination outside the tunnel; without a VPN the socket binds to Wi-Fi. If that candidate is unreachable or fails enrolled identity verification, it may check the configured remote address. Tailnet remote addresses require an active VPN route; other remote endpoints use the available configured network. A verified authorization rejection, malformed response or incompatible protocol stops the action. No sleeping-PC response is required for address selection.
+
+After one endpoint passes, exactly one wake POST is attempted there. No other endpoint, direct local packet, redirect or automatic retry follows that attempt, even if the response is lost. Candidate checks have four-second exchange budgets and wake has six seconds; two candidates plus send have about fourteen seconds of transport budget. Packet submission never marks the PC online; existing separately pinned PC status recovery does that.
+
+**Direct local Wi-Fi** is an explicit per-PC override and retains an existing relay association/credential for later. Selecting the saved relay enables it again. A missing relay remains an error unless the owner explicitly chooses direct local sending. Removing the stored credential does not revoke it on the relay.
+
+Only the explicit SPKI enrollment trust profile is implemented here; platform-PKI and DNS endpoint profiles, optional target listing, QR import, automatic renewal/key rotation management and stable interoperability certification are pending. The compatible prototype now supports physically authorized USB same-key renewal, with an explicit relay restart to apply it. Existing app pin/token enrollment remains valid; this is a manual maintenance procedure, not automatic renewal or unattended lifecycle management. Provisioning/administration remain relay responsibilities, outside the app.
+
+## Legacy RecoveryGateway setup
 
 1. Enroll the relay and phone in the same accessible Tailscale network using their normal setup tools. Leave subnet and exit-node advertisement off for a wake-only relay.
 2. In the relay's own dashboard, add the target PC to its Wake-on-LAN address book with its wake-capable physical adapter MAC. The relay must be on the PC's LAN; PC wake support is a separate hardware prerequisite.
@@ -44,7 +62,7 @@ Entering an arbitrary URL is not sufficient. A user's device must implement a su
 | Protocol/type | Choose a supported request/authentication implementation and compatible version |
 | Endpoint | Scheme, numeric tailnet IPv4, and port for the initial adapter, independently of the PC endpoint |
 | Authorization | A separate relay credential stored in Android secure storage; prefer revocable wake-only credentials |
-| Server trust | The initial HTTP adapter depends on the user-configured Tailscale VPN; future HTTPS protocols require server verification |
+| Server trust | The initial HTTP adapter depends on the user-configured Tailscale VPN; the secure adapter separately verifies its enrolled TLS key |
 | PC association | Link the selected saved PC profile to this relay and a target MAC or stable target identifier |
 | Wake path | Explicit per-PC choice of direct local sending or a saved relay, independently of PC connection preferences |
 
@@ -90,7 +108,7 @@ Source and personal-device API evaluation covered stock RecoveryGateway 3.1.3. I
 
 One accepted request sends three magic packets as a bounded firmware burst. The MAC must already exist in its saved target list. Configuring that list remains a relay administration task; the mobile wake action should not replace the address book.
 
-Stock authentication grants an administrator session rather than wake-only permission, and the embedded web interface uses HTTP. The editor discloses this permission and transport choice. Wake-only authorization remains a desired future protocol improvement; changing an admin password alone does not reduce its permissions. This protocol can run on any compatible implementation; it does not require ESP32-specific logic in the mobile UI.
+Stock authentication grants an administrator session rather than wake-only permission, and the embedded web interface uses HTTP. The editor discloses this permission and transport choice. Wake-only authorization requires the separate secure adapter and compatible firmware; changing an admin password alone does not reduce its permissions. This protocol can run on any compatible implementation; it does not require ESP32-specific logic in the mobile UI.
 
 Upstream references: [RecoveryGateway 3.1.3 API source](https://github.com/Mattboxx/RecoveryGateway/blob/v3.1.3/main/web_ui.c), [packet sender](https://github.com/Mattboxx/RecoveryGateway/blob/v3.1.3/main/wol.c), [Tailscale wake-helper explanation](https://tailscale.com/blog/wake-on-lan-tailscale-upsnap).
 
@@ -103,3 +121,8 @@ Upstream references: [RecoveryGateway 3.1.3 API source](https://github.com/Mattb
 5. Publish a stable wire specification and compatibility checklist only after implementation and interoperability tests. Version incompatible changes and document migration separately from app versions.
 
 Firmware setup, board GPIOs, dashboard design, monitoring, and device releases belong to the independent relay project. This app guide must remain usable after that project's temporary directory is moved out of the TapMyPC checkout.
+
+
+## Secure adapter physical Sleep-wake evidence - November 30, 2026
+
+After the separate pinned-HTTPS fictional-target tests, the owner enrolled a credential restricted to the Ethernet MAC of a wake-capable laptop through the installed Android 0.21.0 settings UI. The owner confirmed actual Sleep wake and subsequent TMP reconnection in both cases: same Wi-Fi with Tailscale disabled, and phone Wi-Fi disabled/mobile data with Tailscale enabled. This establishes owner-confirmed local and remote end-to-end behavior for the experimental adapter; no exact wake latency, independent packet capture or Windows wake-source attribution was obtained. Firmware remains enabled for this personal setup. Hibernate/shutdown and the separate home desktop remain unverified. Manual same-key certificate renewal was subsequently verified with the existing phone enrollment; automatic renewal and key rotation remain pending.

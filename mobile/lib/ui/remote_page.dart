@@ -514,9 +514,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         profiles = saved;
         selected = updated;
         awaitingWake = false;
-        feedback = edited.binding == null
+        feedback = edited.binding == null || edited.binding!.localOnly
             ? 'Wake route: direct local Wi-Fi.'
-            : 'Wake route: saved relay. Connect Tailscale before sending.';
+            : 'Wake route: saved relay. Its configured connection will be checked before sending.';
         feedbackError = false;
       });
       unawaited(publishHomeShortcuts(updated));
@@ -551,7 +551,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     setState(() {
       busy = true;
       awaitingWake = false;
-      feedback = target.wakeRelay == null
+      feedback = target.wakeRelay == null || target.wakeRelay!.localOnly
           ? 'Sending wake packet…'
           : 'Contacting wake relay…';
       feedbackError = false;

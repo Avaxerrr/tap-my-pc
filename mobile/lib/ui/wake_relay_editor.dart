@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'dart:convert';
 
 import '../connection.dart';
 import '../wake_relay.dart';
+import '../secure_wake_relay.dart';
 
 class WakeRelayEdit {
   final WakeRelayBinding? binding;
@@ -12,11 +14,13 @@ class WakeRelayEditor extends StatefulWidget {
   final PcProfile profile;
   final WakeRelayStore store;
   final RecoveryGatewayRelay client;
+  final SecureWakeRelay secureClient;
   const WakeRelayEditor({
     super.key,
     required this.profile,
     this.store = const WakeRelayStore(),
     this.client = const RecoveryGatewayRelay(),
+    this.secureClient = const SecureWakeRelay(),
   });
   @override
   State<WakeRelayEditor> createState() => _WakeRelayEditorState();
@@ -26,10 +30,16 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
   final name = TextEditingController();
   final address = TextEditingController();
   final password = TextEditingController();
+  final localAddress = TextEditingController();
+  final credential = TextEditingController();
+  final targetMac = TextEditingController();
+  String kind = WakeRelayConfig.secureProtocol;
   final newId = WakeRelayConfig.newId();
   List<WakeRelayConfig> relays = [];
   List<RelayTarget>? targets;
-  late String choice = widget.profile.wakeRelay?.relayId ?? 'local';
+  late String choice = widget.profile.wakeRelay?.localOnly == true
+      ? 'local'
+      : widget.profile.wakeRelay?.relayId ?? 'local';
   String? mac;
   String? message;
   bool busy = true, failed = false;
@@ -67,10 +77,20 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
     name.text = saved?.name ?? '';
     address.text = saved?.endpoint ?? '';
     password.text = saved?.password ?? '';
+    kind = saved?.kind ?? WakeRelayConfig.secureProtocol;
+    localAddress.text = saved?.localEndpoint ?? '';
+    credential.text = saved?.isSecure == true
+        ? jsonEncode({
+            'relay_id': saved!.relayIdentity,
+            'spki_sha256': saved.spki,
+            'token': saved.token,
+          })
+        : '';
     targets = null;
     mac = widget.profile.wakeRelay?.relayId == value
         ? widget.profile.wakeRelay?.mac
         : null;
+    targetMac.text = mac ?? widget.profile.effectiveWakeOnLan?.mac ?? '';
     message = null;
     failed = false;
   }
@@ -84,6 +104,37 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
       throw const FormatException(
         'Give the relay a name of up to 64 characters.',
       );
+    }
+    if (kind == WakeRelayConfig.secureProtocol) {
+      if (credential.text.length > 8192) {
+        throw const FormatException('Wake credential is too large.');
+      }
+      Map<String, dynamic> imported;
+      try {
+        final value = jsonDecode(credential.text);
+        if (value is! Map<String, dynamic> ||
+            value.containsKey('private_key') ||
+            (value['format'] != null &&
+                value['format'] != 'wake-relay-enrollment-1-experimental') ||
+            (value['revision'] != null && value['revision'] != '1-draft.1')) {
+          throw const FormatException();
+        }
+        imported = value;
+      } catch (_) {
+        throw const FormatException(
+          'Paste a supported wake credential from trusted provisioning.',
+        );
+      }
+      return WakeRelayConfig.fromJson({
+        'id': relays.any((r) => r.id == choice) ? choice : newId,
+        'name': name.text.trim(),
+        'protocol': kind,
+        'endpoint': address.text.trim(),
+        'localEndpoint': localAddress.text.trim(),
+        'token': imported['token'],
+        'spki': imported['spki_sha256'],
+        'relayIdentity': imported['relay_id'],
+      });
     }
     if (password.text.isEmpty || password.text.length > 256) {
       throw const FormatException(
@@ -105,6 +156,19 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
       failed = false;
     });
     try {
+      if (kind == WakeRelayConfig.secureProtocol) {
+        final config = configuration();
+        relayMac(targetMac.text);
+        final selected = await widget.secureClient.check(config);
+        if (!mounted) return;
+        setState(() {
+          targets = [];
+          message =
+              'Connected using the ${selected.local ? 'local' : 'remote'} address. '
+              'No wake sent. This check does not validate the target’s permission.';
+        });
+        return;
+      }
       final list = await widget.client.targets(configuration());
       if (!mounted) return;
       setState(() {
@@ -132,14 +196,29 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
 
   Future<void> save() async {
     if (choice == 'local') {
-      Navigator.pop(context, const WakeRelayEdit(null));
+      final previous = widget.profile.wakeRelay;
+      Navigator.pop(
+        context,
+        WakeRelayEdit(
+          previous == null
+              ? null
+              : WakeRelayBinding(
+                  previous.relayId,
+                  previous.mac,
+                  localOnly: true,
+                ),
+        ),
+      );
       return;
     }
-    if (targets == null || mac == null || !targets!.any((t) => t.mac == mac)) {
+    if (targets == null ||
+        (kind != WakeRelayConfig.secureProtocol &&
+            (mac == null || !targets!.any((t) => t.mac == mac)))) {
       setState(() {
         failed = true;
-        message =
-            'Test the relay, then choose the PC’s saved target before saving.';
+        message = kind == WakeRelayConfig.secureProtocol
+            ? 'Test the relay connection and enter the PC’s MAC before saving.'
+            : 'Test the relay, then choose the PC’s saved target before saving.';
       });
       return;
     }
@@ -149,19 +228,22 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
     });
     try {
       final config = configuration();
+      final selectedMac = config.isSecure ? relayMac(targetMac.text) : mac!;
       await widget.store.put(config);
       if (mounted) {
         Navigator.pop(
           context,
-          WakeRelayEdit(WakeRelayBinding(config.id, mac!)),
+          WakeRelayEdit(WakeRelayBinding(config.id, selectedMac)),
         );
       }
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         setState(() {
           busy = false;
           failed = true;
-          message = 'Could not save the relay securely. Try again.';
+          message = e is FormatException
+              ? e.message
+              : 'Could not save the relay securely. Try again.';
         });
       }
     }
@@ -173,7 +255,7 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
       builder: (context) => AlertDialog(
         title: const Text('Remove saved relay?'),
         content: const Text(
-          'Its saved password will be removed from this phone. Every PC using this relay will need a new relay or an explicit local wake route. This does not revoke access on the relay itself.',
+          'Its saved credential will be removed from this phone. Every PC using this relay will need a new relay or an explicit local wake route. This does not revoke access on the relay itself.',
         ),
         actions: [
           TextButton(
@@ -216,6 +298,9 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
     name.dispose();
     address.dispose();
     password.dispose();
+    localAddress.dispose();
+    credential.dispose();
+    targetMac.dispose();
     super.dispose();
   }
 
@@ -270,11 +355,43 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
             if (choice == 'local') ...[
               const SizedBox(height: 12),
               const Text(
-                'Uses the PC’s local Wake-on-LAN settings. Join the PC’s home network before sending. No relay fallback occurs.',
+                'Uses the PC’s local Wake-on-LAN settings. Join the PC’s home network before sending. Any existing relay association is retained for later. No relay fallback occurs.',
               ),
             ] else ...[
               const SizedBox(height: 16),
-              const Text('Protocol: RecoveryGateway 3.x compatible'),
+              DropdownButtonFormField<String>(
+                key: ValueKey('protocol-$choice-$kind'),
+                initialValue: kind,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Relay protocol'),
+                items: const [
+                  DropdownMenuItem(
+                    value: WakeRelayConfig.secureProtocol,
+                    child: Text(
+                      'Secure wake relay (experimental)',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  DropdownMenuItem(
+                    value: WakeRelayConfig.protocol,
+                    child: Text(
+                      'RecoveryGateway 3.x (legacy)',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+                onChanged: busy || relays.any((r) => r.id == choice)
+                    ? null
+                    : (value) => setState(() {
+                        kind = value!;
+                        targets = null;
+                        message = null;
+                        address.clear();
+                        password.clear();
+                        credential.clear();
+                        localAddress.clear();
+                      }),
+              ),
               const SizedBox(height: 12),
               TextField(
                 controller: name,
@@ -284,6 +401,21 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
                 maxLength: 64,
               ),
               const SizedBox(height: 12),
+              if (kind == WakeRelayConfig.secureProtocol) ...[
+                TextField(
+                  controller: localAddress,
+                  enabled: !busy,
+                  onChanged: changed,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(
+                    labelText: 'Local HTTPS address (optional)',
+                    hintText: 'https://192.168.1.20:9443',
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               TextField(
                 controller: address,
                 enabled: !busy,
@@ -291,30 +423,59 @@ class _WakeRelayEditorState extends State<WakeRelayEditor> {
                 autocorrect: false,
                 enableSuggestions: false,
                 keyboardType: TextInputType.url,
-                decoration: const InputDecoration(
-                  labelText: 'Relay Tailscale address',
-                  hintText: '100.80.90.100 or http://100.80.90.100:80',
+                decoration: InputDecoration(
+                  labelText: kind == WakeRelayConfig.secureProtocol
+                      ? 'Remote HTTPS address (optional)'
+                      : 'Relay Tailscale address',
+                  hintText: kind == WakeRelayConfig.secureProtocol
+                      ? 'https://100.80.90.100:9443'
+                      : '100.80.90.100 or http://100.80.90.100:80',
                 ),
               ),
               const SizedBox(height: 12),
               TextField(
-                controller: password,
+                controller: kind == WakeRelayConfig.secureProtocol
+                    ? credential
+                    : password,
                 enabled: !busy,
                 onChanged: changed,
                 obscureText: true,
                 autocorrect: false,
                 enableSuggestions: false,
-                decoration: const InputDecoration(labelText: 'Relay password'),
-                maxLength: 256,
+                decoration: InputDecoration(
+                  labelText: kind == WakeRelayConfig.secureProtocol
+                      ? 'Wake credential JSON'
+                      : 'Relay password',
+                ),
+                maxLength: kind == WakeRelayConfig.secureProtocol ? 8192 : 256,
               ),
               const SizedBox(height: 12),
-              const Text(
-                'Connect Tailscale first. This adapter uses HTTP inside the VPN and the relay’s administrator account. Its password is separate from PC pairing. Editing a shared relay affects every PC using it.',
+              Text(
+                kind == WakeRelayConfig.secureProtocol
+                    ? 'Import only from trusted provisioning, such as physical USB enrollment. The credential includes the relay identity and a wake-only token. At least one address is required. Local Wi-Fi works without Tailscale; a remote tailnet address needs Tailscale. Editing a shared relay affects every PC using it.'
+                    : 'Connect Tailscale first. This adapter uses HTTP inside the VPN and the relay’s administrator account. Its password is separate from PC pairing. Editing a shared relay affects every PC using it.',
               ),
+              if (kind == WakeRelayConfig.secureProtocol) ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: targetMac,
+                  enabled: !busy,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: const InputDecoration(
+                    labelText: 'PC Ethernet MAC address',
+                    helperText: 'Must be permitted by this wake credential.',
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               OutlinedButton(
                 onPressed: busy ? null : test,
-                child: const Text('Test connection and load targets'),
+                child: Text(
+                  kind == WakeRelayConfig.secureProtocol
+                      ? 'Test relay connection'
+                      : 'Test connection and load targets',
+                ),
               ),
               if (targets?.isNotEmpty == true) ...[
                 const SizedBox(height: 12),

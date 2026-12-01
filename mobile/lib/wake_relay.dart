@@ -10,6 +10,31 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'wake_on_lan.dart';
 
+String secureRelayEndpoint(String value) {
+  final raw = value.trim();
+  final uri = Uri.tryParse(raw.contains('://') ? raw : 'https://$raw');
+  final ip = InternetAddress.tryParse(uri?.host ?? '');
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      ip?.type != InternetAddressType.IPv4 ||
+      ip!.isLoopback ||
+      ip.isMulticast ||
+      ip.rawAddress.first == 0 ||
+      ip.rawAddress.first >= 224 ||
+      ip.address == '255.255.255.255' ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasQuery ||
+      uri.hasFragment ||
+      (uri.path.isNotEmpty && uri.path != '/') ||
+      uri.port < 1 ||
+      uri.port > 65535) {
+    throw const FormatException(
+      'Enter an HTTPS IPv4 relay address, including its port if needed.',
+    );
+  }
+  return uri.origin;
+}
+
 String relayEndpoint(String value) {
   final raw = value.trim();
   final uri = Uri.tryParse(raw.contains('://') ? raw : 'http://$raw');
@@ -39,17 +64,27 @@ String relayMac(String value) =>
 
 class WakeRelayBinding {
   final String relayId, mac;
-  const WakeRelayBinding(this.relayId, this.mac);
-  Map<String, String> toJson() => {'relayId': relayId, 'mac': mac};
+  final bool localOnly;
+  const WakeRelayBinding(this.relayId, this.mac, {this.localOnly = false});
+  Map<String, Object> toJson() => {
+    'relayId': relayId,
+    'mac': mac,
+    'localOnly': localOnly,
+  };
   static WakeRelayBinding? fromJson(Object? value) {
     if (value is! Map ||
         value['relayId'] is! String ||
         (value['relayId'] as String).isEmpty ||
+        (value['localOnly'] != null && value['localOnly'] is! bool) ||
         value['mac'] is! String) {
       return null;
     }
     try {
-      return WakeRelayBinding(value['relayId'], relayMac(value['mac']));
+      return WakeRelayBinding(
+        value['relayId'],
+        relayMac(value['mac']),
+        localOnly: value['localOnly'] == true,
+      );
     } on FormatException {
       return null;
     }
@@ -59,11 +94,19 @@ class WakeRelayBinding {
 class WakeRelayConfig {
   final String id, name, endpoint, password;
   static const protocol = 'recoverygateway-v3';
+  static const secureProtocol = 'wake-relay-v1-draft.1';
+  final String kind, localEndpoint, token, spki, relayIdentity;
+  bool get isSecure => kind == secureProtocol;
   const WakeRelayConfig({
     required this.id,
     required this.name,
     required this.endpoint,
-    required this.password,
+    this.password = '',
+    this.kind = protocol,
+    this.localEndpoint = '',
+    this.token = '',
+    this.spki = '',
+    this.relayIdentity = '',
   });
   static String newId() => List.generate(
     16,
@@ -73,10 +116,56 @@ class WakeRelayConfig {
     'id': id,
     'name': name,
     'endpoint': endpoint,
-    'password': password,
-    'protocol': protocol,
+    if (!isSecure) 'password': password,
+    'protocol': kind,
+    if (isSecure) ...{
+      'localEndpoint': localEndpoint,
+      'token': token,
+      'spki': spki,
+      'relayIdentity': relayIdentity,
+    },
   };
   factory WakeRelayConfig.fromJson(Map<String, dynamic> value) {
+    if (value['protocol'] == secureProtocol) {
+      final id = value['id'],
+          name = value['name'],
+          token = value['token'],
+          spki = value['spki'],
+          identity = value['relayIdentity'];
+      if (id is! String ||
+          id.isEmpty ||
+          name is! String ||
+          name.trim().isEmpty ||
+          name.length > 64 ||
+          token is! String ||
+          !RegExp(r'^[A-Za-z0-9._~-]{32,128}$').hasMatch(token) ||
+          spki is! String ||
+          !RegExp(r'^[0-9a-f]{64}$').hasMatch(spki) ||
+          identity is! String ||
+          identity.isEmpty ||
+          identity.length > 128 ||
+          value['endpoint'] is! String ||
+          value['localEndpoint'] is! String) {
+        throw const FormatException(
+          'Invalid secure relay credential or settings.',
+        );
+      }
+      final local = value['localEndpoint'] as String,
+          remote = value['endpoint'] as String;
+      if (local.isEmpty && remote.isEmpty) {
+        throw const FormatException('Enter at least one relay address.');
+      }
+      return WakeRelayConfig(
+        id: id,
+        name: name,
+        kind: secureProtocol,
+        endpoint: remote.isEmpty ? '' : secureRelayEndpoint(remote),
+        localEndpoint: local.isEmpty ? '' : secureRelayEndpoint(local),
+        token: token,
+        spki: spki,
+        relayIdentity: identity,
+      );
+    }
     if (value['protocol'] != protocol ||
         value['id'] is! String ||
         value['name'] is! String ||
@@ -98,7 +187,17 @@ class WakeRelayStore {
   final FlutterSecureStorage storage;
   const WakeRelayStore([this.storage = const FlutterSecureStorage()]);
   static const key = 'tapmypc.wake-relays.v1';
-  static Future<void> _writes = Future.value();
+  static Future<void>? _writes;
+  Future<void> _serialize(Future<void> Function() action) {
+    final current = (_writes ?? Future<void>.value())
+        .catchError((Object _) {})
+        .then((_) => action());
+    _writes = current;
+    return current.whenComplete(() {
+      if (identical(_writes, current)) _writes = null;
+    });
+  }
+
   Future<List<WakeRelayConfig>> load() async {
     final raw = await storage.read(key: key);
     if (raw == null) return [];
@@ -107,29 +206,27 @@ class WakeRelayStore {
         .toList();
   }
 
-  Future<void> put(WakeRelayConfig relay) =>
-      _writes = _writes.catchError((Object _) {}).then((_) async {
-        WakeRelayConfig.fromJson(relay.toJson());
-        final all = await load();
-        await storage.write(
-          key: key,
-          value: jsonEncode([
-            ...all.where((r) => r.id != relay.id).map((r) => r.toJson()),
-            relay.toJson(),
-          ]),
-        );
-      });
+  Future<void> put(WakeRelayConfig relay) => _serialize(() async {
+    WakeRelayConfig.fromJson(relay.toJson());
+    final all = await load();
+    await storage.write(
+      key: key,
+      value: jsonEncode([
+        ...all.where((r) => r.id != relay.id).map((r) => r.toJson()),
+        relay.toJson(),
+      ]),
+    );
+  });
 
-  Future<void> remove(String id) =>
-      _writes = _writes.catchError((Object _) {}).then((_) async {
-        final all = await load();
-        await storage.write(
-          key: key,
-          value: jsonEncode(
-            all.where((r) => r.id != id).map((r) => r.toJson()).toList(),
-          ),
-        );
-      });
+  Future<void> remove(String id) => _serialize(() async {
+    final all = await load();
+    await storage.write(
+      key: key,
+      value: jsonEncode(
+        all.where((r) => r.id != id).map((r) => r.toJson()).toList(),
+      ),
+    );
+  });
 }
 
 class WakeRelayException implements Exception {

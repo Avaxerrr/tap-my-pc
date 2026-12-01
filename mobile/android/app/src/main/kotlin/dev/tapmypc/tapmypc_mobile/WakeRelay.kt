@@ -24,6 +24,10 @@ internal fun registerWakeRelay(context: Context, engine: FlutterEngine) {
     val messenger = engine.dartExecutor.binaryMessenger
     MethodChannel(messenger, "dev.tapmypc/wake_relay", StandardMethodCodec.INSTANCE,
         messenger.makeBackgroundTaskQueue()).setMethodCallHandler { call, result ->
+        if (call.method == "secureRequest") {
+            secureWakeRelayRequest(context, call, result)
+            return@setMethodCallHandler
+        }
         if (call.method != "request") {
             result.notImplemented()
             return@setMethodCallHandler
