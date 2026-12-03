@@ -1,0 +1,39 @@
+[package]
+name = "tapmypc-host"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+tapmypc-core = { path = "../core" }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
+tokio = { version = "1", features = ["rt", "net", "macros", "signal", "time", "sync", "io-util", "fs"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+hyper = { version = "1", features = ["http1", "server", "client"] }
+http-body-util = "0.1"
+hyper-util = { version = "0.1", features = ["tokio", "service"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+sha2 = "0.10"
+uuid = { version = "1", features = ["serde"] }
+time = { version = "0.3", features = ["formatting"] }
+mdns-sd = { version = "0.22", default-features = false }
+futures-util = { version = "0.3", features = ["sink"] }
+base64 = "0.22"
+flate2 = "1"
+zeroize = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-core = "0.58"
+rustls-cng = { version = "=0.7.1", default-features = false, features = ["ring", "tls12"] }
+schannel = "=0.1.30"
+windows = { version = "0.58", features = ["implement", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_NetworkManagement_WindowsFirewall", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_Security_Authorization", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_Power", "Win32_System_Shutdown", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Networking_NetworkListManager", "Foundation", "Foundation_Collections", "Devices_Radios", "Devices_Bluetooth", "Devices_Bluetooth_Rfcomm", "Networking_Sockets", "Storage_Streams", "Win32_System_WinRT", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Registry", "Win32_Security_Cryptography", "Win32_Devices_Display", "Win32_Storage_FileSystem", "Win32_System_WindowsProgramming"] }
+wmi = { version = "0.18.4", default-features = false }
+opus = "0.4"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+
+[build-dependencies]
+embed-resource = "3.0.12"

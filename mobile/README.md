@@ -1,6 +1,6 @@
 # TapMyPC Android client
 
-Android **0.23.2 (build 72)** provides unified **Settings → Wake PC** for direct local wake, TMP-compatible devices and RecoveryGateway. The in-app **Wake PC setup guide** opens the dedicated [user guide](../docs/wake-settings.md), including QR/file enrollment, credentials, testing and troubleshooting. To build compatible firmware or software, use the [wake device implementation guide](../docs/wake-relay-protocol.md). Wake routing remains separate from the connection used to control the PC after it wakes.
+Android provides unified **Settings → Wake PC** for direct local wake, TMP-compatible devices and RecoveryGateway. The in-app **Wake PC setup guide** opens the dedicated [user guide](../docs/wake-settings.md), including QR/file enrollment, credentials, testing and troubleshooting. To build compatible firmware or software, use the [wake device implementation guide](../docs/wake-relay-protocol.md). Wake routing remains separate from the connection used to control the PC after it wakes.
 
 **About TapMyPC** in Settings offers copyable app and PC host versions, setup help, third-party licenses, and the GitHub repository link. The app offers launcher shortcuts and a configurable TapMyPC Controls widget. The app remembers the Remote Desktop audio toggle for each PC. PC audio requires Windows **0.16.0 (build 27)** or newer and permission for the paired phone.
 

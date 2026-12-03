@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'connection_diagnostics_tile.dart';
 import '../connection.dart';
+import '../pc_stats_cache.dart';
 import 'about_page.dart';
 import 'app_theme.dart';
 import 'widgets.dart';
@@ -25,11 +26,13 @@ class RemoteDashboard extends StatefulWidget {
   final List<PcProfile> profiles;
   final PcProfile? selected;
   final Map<String, dynamic>? status, pending;
+  final Map<String, dynamic>? lastKnownStatus;
   final String message, appVersion, discoveryMessage;
   final String? feedback, serverTime, connectionTransport;
   final bool busy, feedbackError;
   final bool usingBluetooth;
   final PcApi? monitoringApi;
+  final PcStatsCache? monitoringCache;
   final List<dynamic> outputs, monitors, shortcuts;
   final Map<String, String> deviceErrors;
   final PcAvailability Function(PcProfile) profileStatus;
@@ -49,6 +52,7 @@ class RemoteDashboard extends StatefulWidget {
     required this.profiles,
     required this.selected,
     required this.status,
+    this.lastKnownStatus,
     required this.message,
     required this.appVersion,
     required this.discoveryMessage,
@@ -63,6 +67,7 @@ class RemoteDashboard extends StatefulWidget {
     this.onRecover,
     this.usingBluetooth = false,
     this.monitoringApi,
+    this.monitoringCache,
     this.connectionTransport,
     this.onConnection,
     this.onWakeSettings,
@@ -507,12 +512,18 @@ class _RemoteDashboardState extends State<RemoteDashboard> {
                       ),
                     ),
                   ),
+                if (widget.status == null && widget.lastKnownStatus != null)
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(32, 0, 32, 14),
+                    child: Text('Last known readings · checking this PC…'),
+                  ),
                 if (widget.busy || widget.feedback != null)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+                    padding: const EdgeInsets.fromLTRB(32, 0, 32, 14),
                     child: Semantics(
                       liveRegion: true,
                       child: Row(
+                        key: const Key('command-feedback'),
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           if (widget.busy)
@@ -605,24 +616,26 @@ class _RemoteDashboardState extends State<RemoteDashboard> {
                               key: ValueKey(tab),
                               child: switch (tab) {
                                 0 => RemoteControls(
-                                  status: widget.status,
+                                  status:
+                                      widget.status ?? widget.lastKnownStatus,
                                   outputsError:
                                       widget.deviceErrors['/audio/outputs'],
                                   shortcutsError:
                                       widget.deviceErrors['/shortcuts'],
                                   outputs: widget.outputs,
                                   shortcuts: widget.shortcuts,
-                                  busy: widget.busy,
+                                  busy: widget.busy || widget.status == null,
                                   send: widget.send,
                                   onVolumePreview: widget.onVolumePreview,
                                 ),
                                 1 => DeviceControls(
                                   usingBluetooth: widget.usingBluetooth,
-                                  status: widget.status,
+                                  status:
+                                      widget.status ?? widget.lastKnownStatus,
                                   monitorsError:
                                       widget.deviceErrors['/monitors'],
                                   monitors: widget.monitors,
-                                  busy: widget.busy,
+                                  busy: widget.busy || widget.status == null,
                                   send: widget.send,
                                   onBluetooth: widget.onBluetooth,
                                   onBrightnessPreview:
@@ -639,6 +652,7 @@ class _RemoteDashboardState extends State<RemoteDashboard> {
                                 _ => StatsPanel(
                                   key: ValueKey(widget.selected?.pin),
                                   api: widget.monitoringApi,
+                                  cache: widget.monitoringCache,
                                 ),
                               },
                             ),

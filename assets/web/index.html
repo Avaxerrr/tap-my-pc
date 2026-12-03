@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101517"><title>TapMyPC</title><link rel="stylesheet" href="/styles.css"><script src="/app.js" defer></script></head>
+<body>
+<main>
+  <header><div><span class="eyebrow">YOUR PC, A TAP AWAY</span><h1>TapMyPC<span class="accent">.</span></h1></div><span id="connection" class="badge">Not connected</span></header>
+  <p id="notice" role="status" aria-live="polite">Open pairing in the Windows app to get started.</p>
+  <details class="card" open>
+    <summary>Connection &amp; wake test</summary>
+    <p>Open this address on the Android phone to check its own path to TapMyPC.</p>
+    <dl class="test-details">
+      <dt>Browser address</dt><dd id="test-origin"></dd>
+      <dt>API connection</dt><dd id="test-status" role="status">Ready to check</dd>
+    </dl>
+    <button id="test-connection">Check connection</button>
+    <div id="test-paired" hidden>
+      <dl class="test-details">
+        <dt>PC</dt><dd id="test-host">—</dd>
+        <dt>Local address</dt><dd id="test-lan">—</dd>
+        <dt>Tailscale address</dt><dd id="test-tailnet">—</dd>
+        <dt>Last successful status</dt><dd id="test-last-seen">—</dd>
+        <dt>Wake adapter MAC</dt><dd id="test-wake-mac">—</dd>
+        <dt>Wake destination</dt><dd id="test-wake-destination">—</dd>
+      </dl>
+      <p>For a wake test, copy the target MAC while this PC is awake. Use Wake PC on the browser remote of another awake PC on the same LAN. Leave this tab visible to track when this PC reconnects.</p>
+      <h3>Recent activity</h3>
+      <ol id="test-activity" class="test-history"><li>No recent activity</li></ol>
+      <p id="test-power-error" class="error" hidden></p>
+    </div>
+  </details>
+  <section id="pairing" class="card">
+    <span class="eyebrow">01 / CONNECT</span><h2>A little closer.</h2><p>Enter the one-time code shown on your PC. It expires after five minutes.</p>
+    <form id="pair-form"><label for="device-name">Device name</label><input id="device-name" maxlength="60" value="My phone" required autocomplete="off"><label for="pair-code">Pairing code</label><input id="pair-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required autocomplete="one-time-code"><button class="primary" type="submit">Connect to PC <span aria-hidden="true">↗</span></button></form>
+  </section>
+  <div id="remote" hidden>
+    <aside id="live-action" hidden aria-live="polite"><div><strong id="live-action-title"></strong><span id="live-action-time"></span></div><button id="cancel-live-action">Cancel</button></aside>
+    <section class="card"><h2>Power</h2><div class="grid"><button id="display-off">◐<span>Monitors off</span></button><button data-power="Lock">▣<span>Lock PC</span></button><button data-power="Sleep">☾<span>Sleep</span></button><button data-power="Hibernate">◌<span>Hibernate</span></button></div></section>
+    <section class="card">
+      <h2>Wake PC</h2>
+      <p id="wake-relay-note">Use this page on an awake PC on the target's network. Enter the sleeping PC's Ethernet or Wi-Fi MAC.</p>
+      <form id="wake-form">
+        <label for="wake-target">Target MAC address</label>
+        <div class="row output-row">
+          <input id="wake-target" maxlength="17" required autocomplete="off" spellcheck="false" placeholder="00:11:22:33:44:55" aria-describedby="wake-relay-note">
+          <button type="submit" id="send-wake" class="primary">Wake PC</button>
+        </div>
+      </form>
+    </section>
+    <details class="card" id="stats-panel" open>
+      <summary>PC stats</summary>
+      <p id="stats-message" role="status">Waiting for PC stats…</p>
+      <dl id="stats-list" class="test-details"></dl>
+      <button id="refresh-stats">Refresh stats</button>
+    </details>
+    <section class="card"><div class="section-heading"><div><span class="eyebrow">01 / SOUND</span><h2>Set the mood.</h2></div><span id="volume-value" class="large-value">—</span></div>
+      <label for="volume">Master volume</label><input type="range" id="volume" min="0" max="100" value="0"><div class="row"><button id="volume-down" aria-label="Volume down">− Volume</button><button id="mute">Mute</button><button id="volume-up" aria-label="Volume up">+ Volume</button></div>
+      <label for="audio-output">Audio output</label><div class="row output-row"><select id="audio-output" aria-label="Audio output"><option value="">Loading outputs…</option></select><button id="apply-output">Use output</button></div>
+      <p id="output-note" class="device-note">Switches the Windows default output. Apps using a specific device may keep using it.</p>
+      <div class="row media"><button data-media="Previous" aria-label="Previous track">⏮</button><button data-media="PlayPause" aria-label="Play or pause">Play / pause</button><button data-media="Next" aria-label="Next track">⏭</button></div>
+    </section>
+    <section class="card"><h2>Power timer</h2><form id="timer-form"><div class="row"><div><label for="timer-action">Action</label><select id="timer-action"><option value="Hibernate">Hibernate</option><option value="Sleep">Sleep</option><option value="Lock">Lock</option><option value="Shutdown">Shut down</option><option value="Restart">Restart</option></select></div><div><label for="timer-delay">Delay</label><input id="timer-delay" type="number" min="1" max="1440" value="30" required></div><div><label for="timer-unit">Unit</label><select id="timer-unit"><option value="60">Minutes</option><option value="1">Seconds</option></select></div></div><button type="submit" class="primary">Set timer</button></form>
+      <div id="pending" hidden><p id="pending-label"></p><button id="cancel-timer">Cancel pending action</button></div>
+      <div class="row power-row"><button data-power="Shutdown" class="danger">Shut down</button><button data-power="Restart">Restart</button></div>
+    </section>
+    <section class="card"><div class="section-heading"><div><span class="eyebrow">04 / DEVICES</span><h2>Bluetooth.</h2></div><span id="bluetooth-state" class="badge" role="status">Checking…</span></div>
+      <p id="bluetooth-detail">Control the PC's Bluetooth. Turning it off disconnects Bluetooth headphones, mice, and keyboards.</p>
+      <div class="row"><button id="bluetooth-on">Turn on</button><button id="bluetooth-off">Turn off</button></div>
+    </section>
+    <div class="device-toolbar"><span class="eyebrow">DEVICES &amp; SHORTCUTS</span><button id="refresh-devices" class="text-button">Refresh devices</button></div>
+    <section class="card"><span class="eyebrow">05 / DISPLAYS</span><h2>Your monitors.</h2><div id="monitor-list"><p>Loading monitor controls…</p></div></section>
+    <section class="card"><span class="eyebrow">06 / SHORTCUTS</span><h2>One tap away.</h2><p id="shortcut-empty">Add approved apps and websites in the PC app, then refresh devices here.</p><div id="shortcut-list" class="shortcut-grid"></div></section>
+    <footer><span id="pc-name">Your PC</span><button id="disconnect" class="text-button">Forget this connection</button></footer>
+  </div>
+  <dialog id="confirm-dialog"><form method="dialog"><span class="eyebrow">POWER CONTROL</span><h2 id="confirm-title">Confirm action</h2><p id="confirm-description"></p><div class="row"><button value="cancel">Keep PC on</button><button value="confirm" class="primary">Confirm</button></div></form></dialog>
+</main>
+<div id="action-toast" role="status" aria-live="polite" hidden><span id="action-indicator" aria-hidden="true"></span><span id="action-message"></span><button id="dismiss-toast" aria-label="Dismiss notification">×</button></div>
+</body></html>

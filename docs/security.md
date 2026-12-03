@@ -1,42 +1,82 @@
 # Connection security and review limits
 
-TapMyPC is a remote for a signed-in Windows user, reachable on approved LAN, opt-in Tailscale and authenticated Bluetooth routes. Direct public-internet hosting is outside the supported scope. A paired client can invoke powerful Windows commands, so enrollment and local revocation are security boundaries. See [setup](setup.md), [API authentication](api.md#authentication-and-transport) and [architecture](architecture.md#security-review-hardening).
+TapMyPC controls a signed-in Windows user's PC over approved LAN, opt-in Tailscale
+and authenticated Android Bluetooth routes. Direct public-internet exposure is
+outside the supported scope. Enrollment and local revocation are security
+boundaries because paired clients can invoke powerful actions.
 
-## Controls in Windows 0.19.16
+## Authentication and transport
 
-| Area | Current protection and remaining boundary |
-| --- | --- |
-| Browser credentials | Secure, HttpOnly, SameSite=Strict cookie; explicit browser header, same-origin mutation checks, no CORS; legacy storage migrates without changing pairing. Manual certificate verification remains necessary. Cookies do not isolate HTTPS ports on the same host. |
-| Android trust | Saved certificate/key verification before credentials on LAN, Tailscale and Bluetooth; discovery supplies hints only. Native bearer authentication is unchanged. |
-| Enrollment | Local single-use invitation, persisted failure budget and dedicated per-IP pairing request allowance; remote clients cannot reopen enrollment. |
-| Listener resources | Per host: 64 ordinary connections, four upgrades, bounded HTTP headers/body and HTTP/2 concurrency, finite TLS/header/idle timeouts. An attacker can still fill slots or consume CPU through repeated handshakes. |
-| Firewall lifecycle | New rules have exact ownership markers and a local journal. Setup reconciles obsolete owned scopes; separate elevated cleanup is visible after scope/consent changes and cancellation remains retryable. App consent closes access independently. OS allowances can remain until cleanup succeeds. Unowned, legacy and modified rules are preserved. |
-| Persisted state | Invalid/null security documents and malformed or duplicate client records fail closed and remain available for local recovery. Existing valid pairings and legacy migration are retained. Per-user storage does not defend against compromise of that OS account. |
-| Active streams | Viewer and audio share core session ownership, per-client permission checks and cancellation on permission removal, pairing revocation and listener shutdown. Audio-only revocation retains the viewer. |
-| Diagnostics | Bounded local logs and expiring verbose mode. Request logging excludes credential fields. Windows event-summary export allows only timestamps, route/operation/status, request IDs and elapsed times; full exports include local network and free-form details. |
+Android verifies the enrolled certificate or its verified identity-key pin before
+sending credentials on every route. Discovery and endpoint hints provide no
+authority. Bluetooth forwards opaque TLS bytes to an owned loopback listener;
+there is no unauthenticated alternate command protocol. Enrollment is performed
+over a network connection, using a local single-use invitation.
 
-## Verification evidence
+Native clients use bearer credentials; the PC stores hashes. The browser uses a
+Secure, HttpOnly, SameSite cookie, explicit browser request headers and same-origin
+mutation checks. No general CORS access is enabled. Cookies do not isolate HTTPS
+ports on the same host, and browser certificate verification remains manual.
 
-The initial hardening suite passed 143 .NET tests; the follow-up validation/fix suite passed 148, and the remaining-check pass passed 155. New coverage includes cookie authentication and CSRF rejection, repeatable legacy migration, corrupted-state rejection, exact firewall ownership, secret exclusion from the event-summary export, real loopback connection-limit enforcement, stalled TLS and incomplete-header expiry, and oversized-header rejection. Active viewer/audio tests exercise permission removal, revoke-one, revoke-all, viewer close and listener stop with real WebSockets and a simulated VNC/audio backend. These tests never invoke native PC power actions.
+Pairing has expiry, persistent failure/lockout state and a separate request budget.
+Remote clients cannot reopen local enrollment. Revocation invalidates credentials
+and stops streams whose authority has been removed. Same-key certificate renewal
+preserves Android pairing; identity replacement requires explicit local recovery.
 
-The simulator browser smoke passed pairing, protected cookies, JavaScript storage cleanup for both historical keys, reload, forget, existing command feedback and responsive layouts. The production PowerShell ownership predicate passed ten in-memory scope cases and its script parsed successfully. Follow-up live Windows tests then exposed a COM null-service mismatch missed by these earlier fixtures; Windows 0.19.16 fixes it. Real cleanup cancellation retained the fixture rule/journal for retry. Approved replacement removed the old exact rule and created a new Public-profile/port scope. A fresh process recovered the existing Public rule from an unfinished journal and identified its prior session as obsolete. Approved cleanup removed the remaining fixture, and all unrelated rule fingerprints matched the baseline. The interrupted-journal case exits after the OS change but before journal finalization; it is not a forced-kill test during a COM mutation.
+## Resource and command boundaries
 
-The full Windows publish tree was verified when delivering this batch. The existing Android client reconnected after the host update without re-pairing. Android source and package version were unchanged. Real-device tests confirmed active audio-only revocation preserves the viewer, and desktop-permission revocation ends both viewer and audio, over LAN and Tailscale. A continuous test tone and owner observations established actual audible playback before revocation; Tailscale sockets were independently observed. Test permissions were restored afterward. New bounded loopback tests fill both screen/audio send paths until progress stalls, then verify revocation stops their work within two seconds on LAN/Tailscale hosts; these are controlled fixtures, not production floods.
+Listeners bound ordinary connections and upgrades, HTTP headers/bodies and
+TLS/header/idle waits. Native workers bound queues/permits. These limits reduce
+unbounded resource retention; repeated handshakes or occupied slots can still
+consume resources. See [the API contract](api.md) for current limits.
 
-## Dependency checks and remaining work
+The PC owns timers and dispatch. Commands are authenticated, validated and never
+automatically replayed after a lost response. A timeout does not prove that a
+native action failed to execute. Applications are not force-closed by default.
+Shortcuts are approved locally rather than accepting arbitrary remote programs.
 
-The solution's direct/transitive NuGet advisory query flagged no packages. An OSV query against 61 locked hosted Dart packages and the declared upstream noVNC 1.7.0 coordinate returned no flags. The follow-up also queried 92 resolved Android release-runtime Maven coordinates with no flags. These checks cover published coordinates, not every native binary or the modified bundled JavaScript. The [noVNC upstream security page](https://github.com/novnc/noVNC/security) listed no published advisories at review time; that absence does not establish safety. The inspected UltraVNC service was 1.8.3.2, with its VNC listener on loopback and no HTTP listener observed. Its [publisher release notes](https://sc.uvnc.com/downloads/ultravnc/175-ultravnc-1-8-3-2.html) document security fixes included in that release.
+## Local state and owner operations
 
-A separate runtime inventory found the installed app loading .NET/ASP.NET Core 10.0.1 despite a 10.0.15 development SDK. With the owner's approval, Microsoft Desktop and ASP.NET Core 10.0.15 installers were verified against vendor SHA-512 hashes and Microsoft signatures and installed successfully without reboot. The relaunched app's loaded CLR, WPF and Kestrel module paths confirmed 10.0.15. See [Microsoft's servicing notice](https://devblogs.microsoft.com/dotnet/dotnet-and-dotnet-framework-november-2026-servicing-updates/). A clean NuGet advisory query alone does not audit a framework-dependent app's actual shared runtime.
+Windows stores the identity key as a non-exportable user key and protects
+application state with owner access controls. Invalid security state is preserved
+and reported rather than replaced with open enrollment. Android profiles use
+protected platform storage. Per-user protections do not defend against compromise
+of that operating-system account.
 
-## Remaining-check validation
+Local management uses owner-only named-pipe IPC. The settings UI delegates
+privileged operations to host services. An elevation prompt is requested only
+for an explicit setup/cleanup action; remote API commands do not directly invoke
+arbitrary elevated scripts.
 
-The subsequent targeted pass completed setup UAC cancellation with no rule created. Live Windows COM tests modified the fixture rule's peer scope and created two same-name fixture rules with conflicting ownership. Both C# discovery and the production elevated cleanup refused those cases and preserved the rules. The fixture then removed its own deliberate collisions. The production elevated script was executed with fixture-only process-exit hooks immediately after the removal stage and immediately after creation: the persisted journal reconciled the resulting zero-rule and new-rule states. This tests interruption between native operations, not arbitrary termination inside an individual COM call. All fixture rules were removed and all unrelated firewall-rule fingerprints matched the baseline. One test assertion initially expected an unqualified address; it was corrected to accept Windows' normalized host/netmask form. No app behavior fix was required.
+Historical source and application rollback are separate concerns. Preserve
+current credentials and revocations when restoring a prior host; an old pairing
+backup could revive revoked access. See [the reference guide](csharp-reference.md).
 
-On the real phone, a separate paired test host ran the production HTTPS API and actual local VNC/WASAPI audio adapters. The phone reached it through an explicitly mapped USB-debugging TCP port, with normal certificate pinning. Single-pairing revocation and revoke-all each stopped the viewer/audio and required pairing again. Replacing the isolated host's TLS identity and revoking its credentials ended active streams; the old phone profile refused reconnection. These observations cover a physical client against an isolated host, not the production settings UI's identity-reset operation or every network transport. The optional Flutter certificate lifecycle end-to-end scenario was also explicitly enabled and passed against its separate Windows fixture.
+## Firewall and capture integration
 
-The installed app's active viewer/audio were then tested on a real Public hotspot. The unapproved LAN listener was withheld; approving the network opened it. After three phone connections were observed on the hotspot address and the owner confirmed audible playback, revoking app consent closed the LAN listener and ended its streams. The phone subsequently recovered through independently allowed Tailscale, so persistent Local-network-only offline behavior is not claimed for this run. Home LAN use was restored, and the normal paired-client ID and current permissions were preserved. The temporary phone profile and USB port mapping were removed.
+Public-network app consent is separate from Windows Firewall allowance. Consent
+can close a listener immediately while an OS allowance remains until explicit
+cleanup. Managed rules carry ownership metadata and a journal; changed,
+conflicting, unowned or legacy rules are preserved rather than assumed owned.
+A positive rule match is evidence about recognized rules, not proof that a router
+or Windows policy permits a connection.
 
-Six new API cases reject malformed viewer-status messages and invalid RFB greetings. A bounded loopback test sends three bursts of twelve invalid TLS connections and verifies subsequent authenticated status succeeds without command execution. The full .NET suite passed 155 tests. The Flutter suite passed 105 tests, plus the separately enabled certificate lifecycle case. The actual bundled viewer was exercised in a headless browser with an invalid greeting, unknown server message, unsupported rectangle encoding and zero-size UltraVNC resize; all four reported failure/disconnection without a large framebuffer allocation. This is malformed-input smoke coverage, not exhaustive codec fuzzing. No installed app or Android code changed in this remaining-check pass.
+Remote Desktop uses separately granted viewer/audio permissions. The host checks
+the managed capture service, executable/PID ownership and loopback listener before
+forwarding. Removing audio permission can end audio while retaining the viewer.
+Capture setup stages and verifies installer data locally through the Windows
+helper; the elevated helper does not trust arbitrary supplied installer paths.
 
-Still unavailable or open-ended: managed/third-party firewall environments, the original other-PC incident, arbitrary interruption inside a native COM call, independent malformed-framebuffer/codec/native-binary fuzzing and a full penetration test. Physical revocation on every possible transport and a destructive reset of the normal production identity were not performed; controlled API/core/certificate tests cover those boundaries. Do not interpret bounded fixtures as proof against sustained or distributed resource attacks. Sleep repetition and separately deferred viewer/wake investigations remain excluded. These are targeted results, not a universal security certification.
+## Diagnostics and remaining review
+
+Diagnostics use bounded logs and expiring verbose mode. Server event summaries
+allow only selected timestamps, route/stage/status, request IDs and timings.
+Full reports can include local network addresses. HTTP response preparation is
+not proof of delivery. Review and redact reports before sharing; never include
+pairing secrets, credentials, private keys or passwords.
+
+Automated checks and targeted device testing are useful regression evidence,
+not a complete security audit. Wider driver/network coverage, malformed-input
+stress, interruption recovery, deployment and long-running stability remain
+important. See [known limitations](known-limitations.md),
+[architecture](architecture.md), and [setup](setup.md).

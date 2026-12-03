@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../connection.dart';
+import '../pc_stats_cache.dart';
 import 'widgets.dart';
 
 class StatsPanel extends StatefulWidget {
   final PcApi? api;
+  final PcStatsCache? cache;
 
-  const StatsPanel({super.key, required this.api});
+  const StatsPanel({super.key, required this.api, this.cache});
 
   @override
   State<StatsPanel> createState() => _StatsPanelState();
@@ -22,6 +24,17 @@ class _StatsPanelState extends State<StatsPanel> with WidgetsBindingObserver {
   bool _stale = false;
   String? _error;
   _StatsSnapshot? _snapshot;
+  final _localCache = PcStatsCache();
+  PcStatsCache get _cache => widget.cache ?? _localCache;
+  void _hydrate() {
+    final response = _cache.response;
+    final data = response?['snapshot'];
+    _snapshot = data is Map ? _StatsSnapshot.fromJson(data) : null;
+    _stale =
+        response?['stale'] == true ||
+        !_cache.fresh(_snapshot?.interval ?? const Duration(seconds: 5));
+    _error = null;
+  }
 
   @override
   void initState() {
@@ -31,14 +44,16 @@ class _StatsPanelState extends State<StatsPanel> with WidgetsBindingObserver {
         binding.lifecycleState == null ||
         binding.lifecycleState == AppLifecycleState.resumed;
     binding.addObserver(this);
+    _hydrate();
     unawaited(_poll());
   }
 
   @override
   void didUpdateWidget(covariant StatsPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(widget.api, oldWidget.api)) {
-      _error = null;
+    if (!identical(widget.api, oldWidget.api) ||
+        !identical(widget.cache, oldWidget.cache)) {
+      _hydrate();
       _restart();
     }
   }
@@ -63,7 +78,7 @@ class _StatsPanelState extends State<StatsPanel> with WidgetsBindingObserver {
     final generation = _generation;
     var interval = const Duration(seconds: 5);
     try {
-      final response = await client.request('/monitoring') as Map;
+      final response = await _cache.fetch(client);
       if (!mounted || generation != _generation) return;
       final data = response['snapshot'];
       final snapshot = data is Map ? _StatsSnapshot.fromJson(data) : null;

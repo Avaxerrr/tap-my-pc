@@ -1,57 +1,22 @@
 # TapMyPC
 
-*Your PC, a tap away.*
+TapMyPC is a personal remote for a Windows PC. Use the Flutter Android app or the
+built-in browser remote to control sound, media, approved shortcuts, displays and
+power timers. No cloud account is required for local use.
 
-TapMyPC is a personal remote for a Windows PC. Use the Flutter Android app or the browser remote to manage audio, media, displays, shortcuts, and power. The C# desktop host runs in the Windows tray.
+The Windows app uses a native Rust tray/background host and an on-demand egui
+settings process. Android and the browser communicate with the same authenticated
+API over LAN, opt-in Tailscale, or Android Classic Bluetooth RFCOMM.
 
-| Component | Current development version |
+| App | Current development version |
 | --- | --- |
-| Windows desktop and API | **0.19.16 (build 56)** |
-| Android | **0.23.2 (build 72)** |
+| Windows Rust | 0.20.13 (build 71) |
+| Android | 0.23.5 (build 75) |
 
-Android **Settings → Wake PC** combines direct local wake and supported wake devices, with shared PC adapter selection, QR/file enrollment and non-waking connection tests. Follow the [Wake PC setup guide](docs/wake-settings.md), also linked directly from the app. To create compatible firmware or software, use the [wake device implementation guide](docs/wake-relay-protocol.md). TMP-compatible devices use wake-only credentials and enrolled HTTPS identity; RecoveryGateway retains its separate administrator-session adapter over a trusted VPN. Power, launcher shortcuts and widgets use the explicitly saved wake method without automatic replay. PC readiness is confirmed independently through authenticated status; wake support varies by adapter and power state.
-
-Windows 0.19.16 fixes managed firewall cleanup when Windows COM reports an unset service as null. Live Windows validation exposed the mismatch; the production script now normalizes null service/remote-port fields, with a regression test against that exact script. Targeted validation now includes real elevated rule replacement/cleanup, interrupted-journal recovery, physical LAN/Tailscale viewer/audio revocation and stalled-reader cancellation.
-
-Windows 0.19.15 adds bounded listeners, strict security-settings validation, browser HttpOnly-cookie authentication with legacy migration, ownership-tracked firewall cleanup, and a shareable diagnostics event summary. Android remains unchanged; native pinned bearer authentication and command recovery are preserved.
-
-Windows 0.19.14 requires a matching executable for positive firewall allowance evidence. Rules exposed without an executable path, including packaged-app entries, no longer incorrectly suppress TapMyPC’s setup prompt.
-
-Windows 0.19.13 logs Bluetooth API request IDs, elapsed times and listener/stream events. Android 0.19.11 checks one preferred route separately while maintaining live status on working Tailscale/Bluetooth connections, and labels Bluetooth diagnostic requests directly.
-
-Windows 0.19.12 and Android 0.19.10 add authenticated alternative LAN recovery hints, refresh Android discovery during offline recovery, and update diagnostics live while open. Hints do not open extra listeners or approve Public networks. Automatic Ethernet-to-Wi-Fi and return were verified on the owner’s home network; broader disruption tests remain.
-
-Windows 0.19.11 and Android 0.19.9 explain that router or guest Wi-Fi isolation can prevent local access, alongside address, firewall and VPN checks.
-
-Windows 0.19.10 offers Public network approval directly in pairing with an explanation of local exposure and session lifetime. The pairing panel distinguishes paused connections from waiting for network approval.
-
-Windows 0.19.9 ranks eligible wired LAN adapters before Wi-Fi when both have gateways, with recognized virtual/VPN drivers last. Android 0.19.8 prioritizes fresh discovery, learns recovery routes at pairing, bounds status probes and reuses healthy Tailscale connections.
-
-Android 0.19.7 accepts an IP alone for manual pairing, adds HTTPS automatically, and uses port 45831 or a saved recovery port unless an explicit port is supplied.
-
-Android 0.19.6 clarifies the manual address field and validates the full HTTPS address and port before connecting.
-
-Windows 0.19.8 keeps diagnostics open alongside the main window, so connection tests can continue while logging is enabled.
-
-Windows 0.19.7 and Android 0.19.5 add Clear logs to connection diagnostics. Clearing removes local history and preserves the active verbose session.
-
-Windows 0.19.6 groups the manual pairing fingerprint with its address and code, reports firewall rule evidence and restrictions, and records diagnostic request IDs. Android 0.19.4 adds the same IDs to enrollment logs and actionable network failure explanations.
-
-Windows 0.19.5 persists pairing attempt limits across restarts, requires local reopening after initial enrollment, and isolates pairing HTTP limits from status traffic.
-
-Windows 0.19.4 uses the supplied Configure icons. Android 0.19.3 and Windows 0.19.4 reduce the Ethernet badge icon to match the other connection badges.
-
-Version 0.19.2 reorganizes desktop Configure by task, adds firewall status cues and a dedicated diagnostics window, and uses the solid Ethernet icon on Windows and Android.
-
-Version 0.19.1 adds a firewall setup prompt, PC adapter badges, and visible verbose logging controls on both clients.
-
-Windows 0.19.0 selects eligible adapters before ranking them and offers scoped firewall setup and session-only Public network approval. Both apps include local connection diagnostics under Advanced.
-
-Windows 0.18.0 adds a browser Wake PC action through another awake TapMyPC host on the target’s LAN and refreshes PC stats while the panel is open.
-
-Android 0.18.4 clarifies the QR pairing review and adds availability dots to the PC picker.
-
-Both apps include **About TapMyPC** with app and build information, setup help, third-party notices, and a link to the GitHub repository. Open it from **Settings** on Android or the **Configure** drawer on Windows.
+Windows x64 is the supported desktop target. Bluetooth reliability and broader
+hardware/deployment coverage remain acceptance work; see
+[known limitations](docs/known-limitations.md). The earlier C# implementation is
+preserved as a [reference](docs/csharp-reference.md).
 
 ## Screenshots
 
@@ -76,7 +41,7 @@ Screenshots use demo devices and connection details.
 - On the **local network**, use Android or a browser to control your PC.
 - To use **Tailscale**, enable **Allow access through Tailscale** under **Configure → Remote access** on Windows. Android can then control the awake PC from another network or cellular while local access stays available. [Tailscale setup](docs/tailscale.md)
 - After pairing over Wi-Fi, select **Bluetooth only** in Android connection settings. TapMyPC waits for system pairing before switching. Confirm the matching code on the phone and PC if prompted. [Bluetooth setup](docs/bluetooth.md)
-- To use **Wake-on-LAN**, join the PC’s local Wi‑Fi, then select **Power → Wake PC** once the selected PC shows **Offline**. Set or review the adapter details in **Settings → Wake-on-LAN**. The PC must support wake in its current power state. [Wake-on-LAN setup](docs/setup.md#android-wake-on-lan)
+- To use **Wake-on-LAN**, join the PC’s local Wi‑Fi, then select **Power → Wake PC** once the selected PC shows **Offline**. Set or review the adapter details in **Settings → Wake PC**. The PC must support wake in its current power state. [Wake-on-LAN setup](docs/setup.md#android-wake-on-lan)
 
 Android saves profiles separately for each PC. Reconnection verifies the saved PC identity before sending credentials. The Windows host owns power timers.
 
@@ -92,17 +57,24 @@ The experimental Android **Power → Open desktop** viewer shows and controls th
 
 ## Development
 
-The Windows host uses the .NET 10 SDK version in `global.json`. Run from the repository root.
+Install Rust 1.95.0, the Windows C++ build tools, and CMake. Run from the repository
+root; production Rust builds do not require .NET or the C# source tree.
 
 ```powershell
-dotnet build TapMyPC.sln -c Release -m:1
-dotnet test TapMyPC.sln -c Release -m:1
-dotnet run --project src/TapMyPC.Desktop -c Release
+cargo test --workspace --locked --manifest-path rust/Cargo.toml
+cargo clippy --workspace --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+pwsh -NoProfile -File tools/Stage-RustRelease.ps1
 ```
 
-See the [Android build guide](mobile/README.md#development), the [simulator](docs/setup.md#simulator), and the [documentation index](docs/README.md) for setup, architecture, and the API contract.
+The package contains both executables, dependency notices and a verified file
+manifest. Keep the complete folder together and launch `TapMyPC.exe`. The
+settings executable is started by the host when needed. No separate .NET or
+Visual C++ runtime installation is required for the static Windows package.
 
-To package a build from GitHub, open **Actions → Build TapMyPC → Run workflow** and choose Windows, Android, or both. A test run puts the packages under **Artifacts** on the workflow run. Published downloads appear under **Releases**. Extract the Windows ZIP once and open `TapMyPC.exe`. It requires both the .NET 10 Windows Desktop and ASP.NET Core runtimes. Keep both on the latest security patch; this validation used 10.0.15. Updating a development SDK does not update a separately installed app’s shared runtime.
+See the [Rust build guide](rust/README.md), [Android build guide](mobile/README.md#development),
+[architecture](docs/architecture.md), and [documentation index](docs/README.md).
+The C# build and comparison workflow is described separately in the
+[reference guide](docs/csharp-reference.md).
 
 ## License
 

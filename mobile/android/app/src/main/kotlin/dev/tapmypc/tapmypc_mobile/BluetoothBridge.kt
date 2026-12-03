@@ -179,11 +179,19 @@ class BluetoothBridge(private val activity: Activity, channel: MethodChannel) {
                 if (closed.get()) return
                 local.tcpNoDelay = true
                 workers.execute {
-                    try { remote.inputStream.copyTo(local.getOutputStream(), 16384) }
-                    catch (_: Exception) {}
+                    try {
+                        val bytes = remote.inputStream.copyTo(local.getOutputStream(), 16384)
+                        android.util.Log.i("TapMyPCBluetooth", "RFCOMM input ended bytes=$bytes")
+                    } catch (error: Exception) {
+                        if (!closed.get() && peers.containsKey(local)) {
+                            lastError = "Bluetooth input stream failed. Check connection diagnostics."
+                            android.util.Log.w("TapMyPCBluetooth", "RFCOMM input failed", error)
+                        }
+                    }
                     finally { closePeer(local, remote) }
                 }
-                local.getInputStream().copyTo(remote.outputStream, 16384)
+                val bytes = local.getInputStream().copyTo(remote.outputStream, 16384)
+                android.util.Log.i("TapMyPCBluetooth", "Local input ended bytes=$bytes")
             } catch (error: Exception) {
                 if (!closed.get() && peers.containsKey(local)) {
                     lastError = "Could not connect to this PC. Check Bluetooth power, pairing, and range, then retry."

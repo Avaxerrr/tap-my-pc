@@ -63,7 +63,10 @@ Future<VerifiedPcConnection> connectSelectedPc(
             : wifi(candidate),
       );
     } catch (error) {
-      if (error is PcApiException && error.statusCode == 401) rethrow;
+      if (error is PcApiException &&
+          (error.statusCode == 401 || error.statusCode == 429)) {
+        rethrow;
+      }
       failure = error;
       if (mode != 'auto') {
         if (network.isEmpty) {
@@ -98,7 +101,10 @@ Future<VerifiedPcConnection> connectSelectedPc(
     );
   } catch (error) {
     client.close();
-    if (error is PcApiException && error.statusCode == 401) rethrow;
+    if (error is PcApiException &&
+        (error.statusCode == 401 || error.statusCode == 429)) {
+      rethrow;
+    }
     if (failure != null) {
       throw const SocketException(
         'Local network, Tailscale and Bluetooth are unavailable. Check the PC and Connection settings.',

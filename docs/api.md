@@ -6,11 +6,11 @@ HTTPS origin: `https://<selected-PC-IPv4>:45831`. JSON uses camelCase property n
 
 Native clients authenticate `/api` requests other than pairing with `Authorization: Bearer <token>`. The browser uses the cookie flow below. Tokens are 32 cryptographically random bytes encoded as 64 hexadecimal characters. The PC stores SHA-256 hashes, client names/IDs, and creation times; native tokens are returned only when pairing; browser pairing sets an HttpOnly cookie without returning its credential in JSON. They remain valid until revoked on the PC.
 
-Pairing codes can only be generated locally in WPF. Codes are single-use, last five minutes, and lock after five incorrect attempts. Do not retry pairing or non-idempotent commands automatically.
+Pairing codes can only be generated locally through desktop settings. Codes are single-use, last five minutes, and lock after five incorrect attempts. Do not retry pairing or non-idempotent commands automatically.
 
 Browser requests must originate from the same HTTPS origin; no CORS access is granted. Native clients may omit Origin. Host must match the bound address and listener port (localhost is also accepted for loopback). Request bodies are limited to 4096 bytes. Rate limit: 120 requests per minute per source IP, shared by assets and API calls. There are no credential-bearing query parameters.
 
-Browser authentication routes added in Windows 0.19.15:
+Browser authentication routes:
 
 | Method | Route | Behavior |
 | --- | --- | --- |
@@ -265,3 +265,49 @@ Android 0.19.10 validates and stores these hints with the existing protected PC 
 ### Bluetooth diagnostic correlation (Windows 0.19.13)
 
 The Bluetooth-composed API uses the same safe request-ID callback for status/enrollment as LAN and Tailscale. Desktop diagnostics label these entries Bluetooth with HTTP result and elapsed milliseconds; the forwarded loopback source is not presented as the phone's LAN address. Android 0.19.11 labels tunneled HTTPS attempts Bluetooth and retains the same correlation header. Authentication, routing and command contracts are unchanged. Verbose RFCOMM stream events can precede HTTP and therefore have no API request ID.
+
+
+## Native request timeouts
+
+Audio replies time out after two seconds and
+monitor replies after three seconds. Command timeouts return HTTP 504 with an
+`error` explaining that an already-running Windows call may still finish. Refresh
+status/devices before another change; do not automatically retry. Expired queued
+audio work is skipped; running monitor work retains its concurrency permit until
+it finishes. Status can return `audio:null` and `capabilities.audio:false` after a
+bounded failed audio read. This is temporary unavailability, not a credential error.
+Native manual and QR pairing responses include the current `networkConnection`
+snapshot, matching the existing C# contract. See [known limitations](known-limitations.md).
+
+## Request-limit feedback
+
+HTTP 429 includes Retry-After (integer seconds remaining in the existing source-IP
+request window). Limits are unchanged; pairing retains its separate budget.
+Clients should retain their verified route, defer read probes for that interval,
+and report a rejected action without automatically replaying it.
+
+## Immediate power completion
+
+A successful immediate-power response hands the reserved request to the host's
+power worker. Subsequent network disconnect/rebind cannot cancel dispatch cleanup.
+A failed response still abandons the reservation. Native execution is serialized
+until completion; no command is automatically retried after resume.
+
+## Persistent HTTP transport
+
+HTTP/1.1 connections can serve multiple requests. Idle sockets/header reads are
+bounded at 30 seconds; bodies retain the 4 KiB limit and a separate 30-second
+deadline. A body deadline returns HTTP 408 and closes the connection. Immediate
+power responses explicitly return `Connection: close`, so completion still
+hands the reserved action to the host worker promptly. Commands are not replayed
+after a lost response or listener restart. Pinned identity and authentication
+requirements are unchanged.
+
+## Bluetooth status and diagnostic stages
+
+A delayed asynchronous Windows radio-status read returns Unavailable after two
+seconds so status can complete with other controls. A failed/unknown radio query
+is separate from confirmed Off during listener reconciliation. Verbose logs can
+show a tracked request arriving even if its handler never prepares a response;
+HTTP status events still describe preparation, not confirmed delivery. Remote
+authorization, request limits and command replay behavior are unchanged.

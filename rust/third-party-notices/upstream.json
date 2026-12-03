@@ -1,0 +1,142 @@
+[
+  {
+    "packages": [
+      {
+        "name": "clipboard-win",
+        "version": "5.4.3"
+      }
+    ],
+    "sourceCommit": "ed27008ae5d1f10cfbb266de039f0fb35fd05a56",
+    "repository": "DoumanAsh/clipboard-win",
+    "files": [
+      {
+        "path": "DoumanAsh-clipboard-win-ed27008ae5d1-LICENSE",
+        "url": "https://raw.githubusercontent.com/DoumanAsh/clipboard-win/ed27008ae5d1f10cfbb266de039f0fb35fd05a56/LICENSE",
+        "sha256": "C9BFF75738922193E67FA726FA225535870D2AA1059F91452C411736284AD566"
+      }
+    ]
+  },
+  {
+    "packages": [
+      {
+        "name": "ecolor",
+        "version": "0.31.1"
+      },
+      {
+        "name": "eframe",
+        "version": "0.31.1"
+      },
+      {
+        "name": "egui",
+        "version": "0.31.1"
+      },
+      {
+        "name": "egui-winit",
+        "version": "0.31.1"
+      },
+      {
+        "name": "egui_glow",
+        "version": "0.31.1"
+      },
+      {
+        "name": "emath",
+        "version": "0.31.1"
+      },
+      {
+        "name": "epaint",
+        "version": "0.31.1"
+      },
+      {
+        "name": "epaint_default_fonts",
+        "version": "0.31.1"
+      }
+    ],
+    "sourceCommit": "1669e52a7ccfc3489c1b0999b9ed48894a0b3887",
+    "repository": "emilk/egui",
+    "files": [
+      {
+        "path": "emilk-egui-1669e52a7ccf-LICENSE-APACHE",
+        "url": "https://raw.githubusercontent.com/emilk/egui/1669e52a7ccfc3489c1b0999b9ed48894a0b3887/LICENSE-APACHE",
+        "sha256": "8173D5C29B4F956D532781D2B86E4E30F83E6B7878DCE18C919451D6BA707C90"
+      },
+      {
+        "path": "emilk-egui-1669e52a7ccf-LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/emilk/egui/1669e52a7ccfc3489c1b0999b9ed48894a0b3887/LICENSE-MIT",
+        "sha256": "95CA92F5F8EA5231F1580B3A2A799E8260AF3114B900E1DEF5355A7F44BCF60C"
+      }
+    ]
+  },
+  {
+    "packages": [
+      {
+        "name": "gl_generator",
+        "version": "0.14.0"
+      }
+    ],
+    "sourceCommit": "ea503e8d5fb6d73c6030e6191ce738cd3bf3433e",
+    "repository": "brendanzab/gl-rs",
+    "files": [
+      {
+        "path": "brendanzab-gl-rs-ea503e8d5fb6-LICENSE",
+        "url": "https://raw.githubusercontent.com/brendanzab/gl-rs/ea503e8d5fb6d73c6030e6191ce738cd3bf3433e/LICENSE",
+        "sha256": "CFC7749B96F63BD31C3C42B5C471BF756814053E847C10F3EB003417BC523D30"
+      }
+    ]
+  },
+  {
+    "packages": [
+      {
+        "name": "khronos_api",
+        "version": "3.1.0"
+      }
+    ],
+    "sourceCommit": "f150967b1c44ae888e6676f93f639ebc82771bdc",
+    "repository": "brendanzab/gl-rs",
+    "files": [
+      {
+        "path": "brendanzab-gl-rs-f150967b1c44-LICENSE",
+        "url": "https://raw.githubusercontent.com/brendanzab/gl-rs/f150967b1c44ae888e6676f93f639ebc82771bdc/LICENSE",
+        "sha256": "CFC7749B96F63BD31C3C42B5C471BF756814053E847C10F3EB003417BC523D30"
+      }
+    ]
+  },
+  {
+    "packages": [
+      {
+        "name": "profiling",
+        "version": "1.0.18"
+      }
+    ],
+    "sourceCommit": "8271551172eb6fa4cba47369aedd93790c623df9",
+    "repository": "aclysma/profiling",
+    "files": [
+      {
+        "path": "aclysma-profiling-8271551172eb-LICENSE-APACHE",
+        "url": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-APACHE",
+        "sha256": "10D30A673CD5E9349BDC02AEB48F14B3386D27D0DA32DF8F0A555D4AA16AA551"
+      },
+      {
+        "path": "aclysma-profiling-8271551172eb-LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT",
+        "sha256": "C8167FDEEED46D3F244D3F85C5BF998CE889343691C32BE2C61A8BC4B5C08333"
+      }
+    ]
+  },
+  {
+    "packages": [
+      {
+        "name": "rustls-cng",
+        "version": "0.7.1"
+      }
+    ],
+    "sourceCommit": "b9126716029a105a08c1786993922103d9865bad",
+    "repository": "rustls/rustls-cng",
+    "files": [
+      {
+        "path": "rustls-rustls-cng-b9126716029a-LICENSE-APACHE-2.0.txt",
+        "url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+        "sha256": "CFC7749B96F63BD31C3C42B5C471BF756814053E847C10F3EB003417BC523D30"
+      }
+    ]
+  }
+]

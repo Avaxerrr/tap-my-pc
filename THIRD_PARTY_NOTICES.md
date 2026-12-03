@@ -2,6 +2,14 @@
 
 TapMyPC's original code is available under the [MIT License](LICENSE). Third-party components retain their own licenses and attribution notices. The Windows and Android apps display bundled notices under **About TapMyPC → Third-party licenses**.
 
+## Rust Windows replacement
+
+Native packages include `dependencies.json`, `LICENSE.txt` and the complete
+collected texts under `third-party-notices/`, accessible from About. The package
+builder collects notices from the locked Cargo sources, adds bundled Opus/font
+notices, and verifies pinned upstream license texts for packages that omit them
+from their crate archive. These are separate from the retained C# notices below.
+
 ## Windows
 
 Windows downloads include the license texts in `THIRD-PARTY-LICENSES.txt`.

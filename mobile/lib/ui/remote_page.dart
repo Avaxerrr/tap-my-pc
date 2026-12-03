@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../bluetooth_connection.dart';
 import '../connection.dart';
 import '../connection_polling.dart';
+import '../connection_sessions.dart';
 import '../discovery.dart';
 import '../connection_diagnostics.dart';
 import '../home_screen.dart';
@@ -33,10 +34,14 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   final desktopPreferences = RemoteDesktopPreferences();
   List<PcProfile> profiles = [];
   PcProfile? selected;
-  late final polling = PcConnectionPolling(
+  late final sessions = PcConnectionSessions(
     createApi: (profile) => widget.createApi(profile),
   );
-  PcApi? get api => polling.api;
+  PcConnectionPolling get polling => sessions.forProfile(selected!);
+  PcApi? get api => selected == null ? null : polling.api;
+  Timer? pollTimer, commandRefresh;
+  int pollingTicks = 0;
+  final pendingDevicePaths = <String>{};
   Map<String, dynamic>? status;
   List<dynamic> outputs = [], monitors = [], shortcuts = [];
   String message = 'Add your first PC to get started.';
@@ -70,7 +75,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     });
     load();
     loadVersion();
-    polling.start((retryTick) {
+    pollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (!foreground) return;
+      sessions.prune();
+      if (selected != null) polling.tick();
+      final retryTick = ++pollingTicks % 5 == 0;
       refresh(devices: deviceErrors.isNotEmpty && retryTick);
       if (retryTick) {
         probeSaved();
@@ -138,33 +147,62 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       unawaited(probeSaved());
     } else {
       stopDiscovery();
+      if (state == AppLifecycleState.paused ||
+          state == AppLifecycleState.detached) {
+        epoch++;
+        commandRefresh?.cancel();
+        pendingDevicePaths.clear();
+        sessions.clear();
+        status = null;
+        busy = false;
+      }
     }
   }
 
   void select(PcProfile profile) {
     homeDesktopPin = null;
     epoch++;
-    polling.disconnect();
+    commandRefresh?.cancel();
+    pendingDevicePaths.clear();
+    final session = sessions.activate(profile);
+    final cached = session.recentlyVerified ? session.cachedStatus : null;
+    final lists = session.cachedDevices;
     setState(() {
       selected = profile;
-      status = null;
+      status = cached;
       pendingSnapshot = null;
       lastServerTime = null;
       awaitingWake = false;
       feedback = null;
       feedbackError = false;
       deviceErrors = {};
-      outputs = [];
-      monitors = [];
-      shortcuts = [];
-      message = 'Connecting to ${profile.name}…';
+      outputs = lists?.outputs ?? [];
+      monitors = lists?.monitors ?? [];
+      shortcuts = lists?.shortcuts ?? [];
+      deviceErrors = lists?.errors ?? {};
+      pendingSnapshot = cached?['scheduler']?['pending'];
+      lastServerTime = cached?['serverTime'];
+      message = cached == null
+          ? 'Connecting to ${profile.name}…'
+          : 'Connected to ${profile.name} · ${session.api!.transportLabel}';
     });
     unawaited(store.select(profile.pin).catchError((Object _) {}));
     unawaited(publishHomeShortcuts(profile));
-    refresh(devices: true);
+    if (session.isRefreshing) {
+      final generation = epoch;
+      unawaited(
+        session.whenIdle.then((_) {
+          if (mounted && generation == epoch && foreground) {
+            unawaited(refresh(devices: session.cachedDevices == null));
+          }
+        }),
+      );
+    } else {
+      refresh(devices: lists == null);
+    }
   }
 
-  Future<void> refresh({bool devices = false}) async {
+  Future<void> refresh({bool devices = false, Set<String>? devicePaths}) async {
     final profile = selected;
     final generation = epoch;
     if (profile == null ||
@@ -175,31 +213,42 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         pairingRequired.contains(profile.pin)) {
       return;
     }
-    try {
-      await polling.refresh(
-        profile,
-        candidates.addresses(normalizePin(profile.pin)),
-        isCurrent: () => mounted && generation == epoch,
-        canAdoptConnection: () => !busy,
-        onReconnecting: () {
-          setState(() {
-            status = null;
-            message =
-                'Reconnecting to ${profile.name} · checking available connections…';
-          });
-        },
-        onStatus: (reading) => applyPolledStatus(reading, generation, devices),
-        onDevices: (lists) => setState(() {
+    final session = polling;
+    if (session.retryRemaining > Duration.zero) return;
+    final paths = {...pendingDevicePaths, ...?devicePaths};
+    pendingDevicePaths.clear();
+    await session.refresh(
+      profile,
+      candidates.addresses(normalizePin(profile.pin)),
+      isCurrent: () =>
+          mounted && foreground && sessions.owns(profile.pin, session),
+      canAdoptConnection: () => generation != epoch || !busy,
+      onReconnecting: () {
+        if (!mounted || generation != epoch) return;
+        setState(() {
+          status = null;
+          message =
+              'Reconnecting to ${profile.name} · checking available connections…';
+        });
+      },
+      onStatus: (reading) =>
+          applyPolledStatus(reading, generation, devices || paths.isNotEmpty),
+      onDevices: (lists) {
+        if (!mounted || generation != epoch) return;
+        setState(() {
           outputs = lists.outputs;
           monitors = lists.monitors;
           shortcuts = lists.shortcuts;
           deviceErrors = lists.errors;
-        }),
-        onFailure: (error) => applyPollingFailure(error, generation),
-      );
-    } finally {
-      if (mounted && generation != epoch) refresh(devices: true);
-    }
+        });
+      },
+      onFailure: (error) {
+        if (mounted && generation == epoch) {
+          applyPollingFailure(error, generation);
+        }
+      },
+      devicePaths: paths.isEmpty ? null : paths,
+    );
   }
 
   Future<bool> applyPolledStatus(
@@ -263,7 +312,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   void applyPollingFailure(Object error, int generation) {
     setState(() {
-      status = null;
+      if (error is! PcApiException || error.statusCode == 401) status = null;
       if (error is PcApiException && error.statusCode == 401) {
         awaitingWake = false;
         pairingRequired.add(selected!.pin);
@@ -288,6 +337,15 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     if (busy || status == null || api == null) return;
     final generation = epoch;
     final client = api!;
+    final session = polling;
+    if (session.retryRemaining > Duration.zero) {
+      setState(() {
+        feedbackError = true;
+        feedback =
+            'PC is limiting requests. Wait ${session.retryRemaining.inSeconds + 1} seconds. No command was sent.';
+      });
+      return;
+    }
     setState(() {
       busy = true;
       feedback = null;
@@ -303,6 +361,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         if (method == 'DELETE') pendingSnapshot = null;
       });
     } catch (error) {
+      if (error is PcApiException && error.statusCode == 429) {
+        session.rateLimited(error);
+      }
       if (mounted && generation == epoch) {
         setState(() {
           feedbackError = true;
@@ -312,7 +373,13 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     } finally {
       if (mounted && generation == epoch) {
         setState(() => busy = false);
-        await refresh(devices: true);
+        if (path == '/audio/output') pendingDevicePaths.add('/audio/outputs');
+        if (path.startsWith('/monitors/')) pendingDevicePaths.add('/monitors');
+        commandRefresh?.cancel();
+        commandRefresh = Timer(const Duration(milliseconds: 200), () {
+          if (!mounted || generation != epoch || !foreground) return;
+          unawaited(refresh());
+        });
       }
     }
   }
@@ -595,6 +662,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         await store.save(saved);
         if (!mounted || selected?.pin != target.pin) return false;
         setState(() => profiles = saved);
+        sessions.forget(updated.pin);
         select(updated);
       } catch (error) {
         if (mounted && selected?.pin == target.pin) {
@@ -652,6 +720,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       await store.save(saved);
       if (!mounted || generation != epoch) return 'The selected PC changed.';
       setState(() => profiles = saved);
+      sessions.forget(updated.pin);
       select(updated);
       return null;
     } catch (error) {
@@ -731,7 +800,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       await store.save(saved);
       if (!mounted) return;
       epoch++;
-      polling.disconnect();
+      sessions.forget(target.pin);
       setState(() {
         profiles = saved;
         selected = null;
@@ -829,7 +898,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         }
         final generation = epoch;
         try {
-          await polling.probe(profile, candidates.addresses(key), (
+          final session = sessions.forProfile(profile);
+          await session.probe(profile, candidates.addresses(key), (
             connection,
           ) async {
             if (mounted) {
@@ -841,6 +911,27 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               if (mounted) setState(() => verifiedAt[key] = DateTime.now());
             }
           });
+          // A small read-only snapshot lets Stats render this PC on selection.
+          final client = session.api;
+          if (client != null &&
+              !client.isBluetooth &&
+              !session.stats.fresh(const Duration(seconds: 10))) {
+            try {
+              await session.stats.fetch(client);
+            } catch (error) {
+              if (error is PcApiException && error.statusCode == 401) {
+                session.disconnect();
+                rethrow;
+              }
+              if (error is PcApiException && error.statusCode == 429) {
+                session.rateLimited(error);
+              }
+            }
+          }
+          if (selected?.pin != profile.pin &&
+              session.api?.isBluetooth == true) {
+            session.disconnect();
+          }
         } catch (error) {
           if (error is PcApiException && error.statusCode == 401 && mounted) {
             setState(() => pairingRequired.add(profile.pin));
@@ -1040,6 +1131,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     onBluetooth: setBluetooth,
     usingBluetooth: api?.isBluetooth ?? false,
     monitoringApi: status == null ? null : api,
+    monitoringCache: selected == null ? null : polling.stats,
+    lastKnownStatus: selected == null ? null : polling.cachedStatus,
     connectionTransport: api?.transportLabel,
     onVolumePreview: (value) =>
         setState(() => status!['audio']['volume'] = value.round()),
@@ -1054,7 +1147,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     epoch++;
     homeScreenChannel.setMethodCallHandler(null);
     stopDiscovery();
-    polling.dispose();
+    pollTimer?.cancel();
+    commandRefresh?.cancel();
+    sessions.clear();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

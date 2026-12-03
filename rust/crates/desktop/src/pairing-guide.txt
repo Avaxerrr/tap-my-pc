@@ -1,0 +1,9 @@
+1. Start TapMyPC on Windows and connect your PC and phone to the same trusted local network. If the Windows dashboard shows that connections are stopped, select Start connections.
+
+2. On Windows, open Pair a Phone. Select Show pairing QR or Add another phone if you need a new invitation.
+
+3. On Android, select Add your PC or Add another PC, then Scan PC QR. Scan the invitation, review the PC name, and select Pair with this PC.
+
+TapMyPC remembers this PC. Leave the phone on Automatic to try the local network, Tailscale, then Bluetooth when those routes are configured.
+
+To use the browser remote, open the HTTPS address from Pair a Phone, verify the certificate against the fingerprint on the PC, and enter the one-time code.

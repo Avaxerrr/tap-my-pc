@@ -155,4 +155,36 @@ void main() {
       expect(moved.keyPin, saved.keyPin);
     },
   );
+  test(
+    'Rate-limited PC does not trigger probing another route or Bluetooth',
+    () async {
+      var networkCalls = 0, bluetoothCalls = 0;
+      await expectLater(
+        connectSelectedPc(
+          profile,
+          [profile.address, 'https://192.168.1.9:45831'],
+          wifi: (p) {
+            networkCalls++;
+            return TransportFake(
+              p,
+              failure: PcApiException(
+                429,
+                'Limited',
+                retryAfter: const Duration(seconds: 2),
+              ),
+            );
+          },
+          bluetooth: (p) {
+            bluetoothCalls++;
+            return TransportFake(p, bluetooth: true);
+          },
+        ),
+        throwsA(
+          isA<PcApiException>().having((e) => e.statusCode, 'status', 429),
+        ),
+      );
+      expect(networkCalls, 1);
+      expect(bluetoothCalls, 0);
+    },
+  );
 }

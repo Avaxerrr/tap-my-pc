@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Management" Version="10.0.0" />
+    <PackageReference Include="Concentus" Version="2.2.2" />
+    <Compile Include="../../src/TapMyPC.Core/Audio/IAudioOutputController.cs" Link="Oracle/IAudioOutputController.cs" />
+    <Compile Include="../../src/TapMyPC.Windows/Audio/WindowsAudioOutputs.cs" Link="Oracle/WindowsAudioOutputs.cs" />
+    <Compile Include="../../src/TapMyPC.Core/Display/IMonitorController.cs" Link="Oracle/IMonitorController.cs" />
+    <Compile Include="../../src/TapMyPC.Windows/Display/WindowsMonitorController.cs" Link="Oracle/WindowsMonitorController.cs" />
+    <Compile Include="../../src/TapMyPC.Windows/RemoteDesktop/RemoteDesktopSetup.cs" Link="Oracle/RemoteDesktopSetup.cs" />
+    <!-- Independent existing C# audio implementation acts as the hardware oracle. -->
+    <Compile Include="../../src/TapMyPC.Windows/Audio/EndpointAudio.cs" Link="Oracle/EndpointAudio.cs" />
+    <Compile Include="../../src/TapMyPC.Core/Devices/IDeviceController.cs" Link="Oracle/IDeviceController.cs" />
+    <Compile Include="../../src/TapMyPC.Windows/Settings/NetworkTrust.cs" Link="Oracle/NetworkTrust.cs" />
+    <Compile Include="../../src/TapMyPC.Core/Networking/TailscaleNetwork.cs" Link="Oracle/TailscaleNetwork.cs" />
+  </ItemGroup>
+</Project>

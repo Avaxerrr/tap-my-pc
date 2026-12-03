@@ -58,13 +58,16 @@ class BluetoothPcApi extends PcApi {
         body: body,
       );
       if (path == '/status') {
-        ConnectionDiagnostics.record('Bluetooth status', 'Succeeded');
+        ConnectionDiagnostics.record(
+          'Bluetooth ${normalizePin(profile.pin).substring(0, 8)}',
+          'Status succeeded',
+        );
       }
       return result;
     } catch (error) {
       if (path == '/status') {
         ConnectionDiagnostics.record(
-          'Bluetooth status',
+          'Bluetooth ${normalizePin(profile.pin).substring(0, 8)}',
           error is PcApiException
               ? 'HTTP ${error.statusCode}'
               : 'RFCOMM or TLS request failed',

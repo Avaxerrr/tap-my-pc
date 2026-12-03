@@ -352,11 +352,15 @@ class PcApi {
   PcApi(this.profile) {
     _initialize(profile.address);
   }
-  PcApi.tunnel(this.profile, int port) {
+  PcApi.tunnel(
+    this.profile,
+    int port, {
+    Duration requestTimeout = const Duration(seconds: 25),
+  }) {
     if (port < 1 || port > 65535) {
       throw const FormatException('Invalid Bluetooth tunnel port.');
     }
-    _timeout = const Duration(seconds: 25);
+    _timeout = requestTimeout;
     _bluetoothTunnel = true;
     _initialize('https://127.0.0.1:$port', tunnel: true);
     // A peer/channel carries one RFCOMM stream; queue optional HTTP requests on it.
@@ -469,6 +473,7 @@ class PcApi {
       final reason = switch (error) {
         PcApiException e => 'HTTP ${e.statusCode}',
         HandshakeException() => 'TLS identity or handshake failed',
+        HttpException() => 'HTTP connection interrupted',
         TimeoutException() => 'Timed out',
         SocketException e =>
           '${connectionFailure(e)} (OS ${e.osError?.errorCode ?? "unknown"})',
@@ -489,40 +494,97 @@ class PcApi {
     String? requestId,
   }) async {
     final uri = Uri.parse(_requestAddress).resolve('/api/v1$path');
-    final req = await _client.openUrl(method, uri).timeout(_timeout);
-    req.followRedirects = false;
-    if (requestId != null) req.headers.set('X-TapMyPC-Request-Id', requestId);
-    if (profile.token.isNotEmpty) {
-      req.headers.set('Authorization', 'Bearer ${profile.token}');
-      final name = await PhoneIdentity.name();
-      if (name != null) {
-        req.headers.set(
-          'X-TapMyPC-Device-Name',
-          base64Encode(utf8.encode(name)),
+    HttpClientRequest? owned;
+    StreamIterator<String>? bodyReader;
+    var finished = false;
+    var phase = 'connection or queue';
+    final expired = TimeoutException('PC request deadline exceeded.', _timeout);
+    Future<dynamic> exchange() async {
+      final req = await _client.openUrl(method, uri);
+      if (finished) {
+        req.abort(expired);
+        throw expired;
+      }
+      owned = req;
+      phase = 'request preparation';
+      req.followRedirects = false;
+      if (requestId != null) req.headers.set('X-TapMyPC-Request-Id', requestId);
+      if (profile.token.isNotEmpty) {
+        req.headers.set('Authorization', 'Bearer ${profile.token}');
+        final name = await PhoneIdentity.name();
+        if (name != null) {
+          req.headers.set(
+            'X-TapMyPC-Device-Name',
+            base64Encode(utf8.encode(name)),
+          );
+        }
+      }
+      if (body != null) {
+        req.headers.contentType = ContentType.json;
+        req.write(jsonEncode(body));
+      }
+      if (finished) throw expired;
+      phase = 'response headers';
+      final response = await req.close();
+      phase = 'response body';
+      final reader = bodyReader = StreamIterator(utf8.decoder.bind(response));
+      final textBuffer = StringBuffer();
+      while (await reader.moveNext()) {
+        textBuffer.write(reader.current);
+      }
+      if (finished) throw expired;
+      final text = textBuffer.toString();
+      dynamic result;
+      try {
+        result = jsonDecode(text);
+      } catch (_) {
+        result = <String, dynamic>{};
+      }
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw PcApiException(
+          response.statusCode,
+          result is Map
+              ? result['error'] ?? 'Request failed (${response.statusCode}).'
+              : 'Request failed.',
+          retryAfter: response.statusCode == 429
+              ? Duration(
+                  seconds:
+                      int.tryParse(
+                        response.headers.value('retry-after') ?? '',
+                      ) ??
+                      60,
+                )
+              : null,
         );
       }
+      return result;
     }
-    if (body != null) {
-      req.headers.contentType = ContentType.json;
-      req.write(jsonEncode(body));
-    }
-    final response = await req.close().timeout(_timeout);
-    final text = await utf8.decoder.bind(response).join().timeout(_timeout);
-    dynamic result;
+
     try {
-      result = jsonDecode(text);
-    } catch (_) {
-      result = <String, dynamic>{};
-    }
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw PcApiException(
-        response.statusCode,
-        result is Map
-            ? result['error'] ?? 'Request failed (${response.statusCode}).'
-            : 'Request failed.',
+      return await exchange().timeout(
+        _timeout,
+        onTimeout: () {
+          finished = true;
+          ConnectionDiagnostics.record(
+            _bluetoothTunnel ? 'Bluetooth request' : 'Network request',
+            'Deadline expired during $phase${requestId == null ? '' : ' request=$requestId'}',
+          );
+          throw expired;
+        },
       );
+    } catch (error) {
+      finished = true;
+      // A fully consumed HTTP error retains its healthy connection (including 429).
+      if (error is! PcApiException) {
+        owned?.abort(error);
+        // abort() has no effect once response headers have arrived. Cancel the
+        // body subscription as well, so the one-stream tunnel is released.
+        await bodyReader?.cancel();
+      }
+      rethrow;
+    } finally {
+      finished = true;
     }
-    return result;
   }
 
   static const remoteDesktopViewerStatusProtocol = 'tapmypc.viewer-status.v1';
@@ -597,7 +659,8 @@ class PcApi {
 
 class PcApiException extends HttpException {
   final int statusCode;
-  PcApiException(this.statusCode, super.message);
+  final Duration? retryAfter;
+  PcApiException(this.statusCode, super.message, {this.retryAfter});
 }
 
 String? discoveredAddress(PcProfile profile, Map<dynamic, dynamic> event) {
@@ -663,7 +726,10 @@ Future<VerifiedPcConnection> reconnectPc(
       );
     } catch (error) {
       client?.close();
-      if (error is PcApiException && error.statusCode == 401) rethrow;
+      if (error is PcApiException &&
+          (error.statusCode == 401 || error.statusCode == 429)) {
+        rethrow;
+      }
       lastError = error;
     }
   }

@@ -657,4 +657,22 @@ void main() {
       await dispose(tester);
     },
   );
+  testWidgets(
+    'Rapid audio commands share status refresh without reloading device lists',
+    (tester) async {
+      final api = FakePcApi();
+      await render(tester, api);
+      api.calls.clear();
+      for (var i = 0; i < 3; i++) {
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Mute'));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(api.calls.where((c) => !c.startsWith('GET ')), hasLength(3));
+      expect(api.calls.where((c) => c.startsWith('GET ')), isEmpty);
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(api.calls.where((c) => c.startsWith('GET ')), ['GET /status']);
+      await dispose(tester);
+    },
+  );
 }

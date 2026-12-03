@@ -124,6 +124,8 @@ void main() {
     bool empty = false,
     Future<void> Function()? add,
     bool offline = false,
+    bool lastKnown = false,
+    String? feedback,
     bool busy = false,
     bool pending = false,
     Duration pendingRemaining = const Duration(minutes: 30),
@@ -158,6 +160,8 @@ void main() {
             profiles: empty ? [] : [home, laptop],
             selected: empty ? null : home,
             status: empty || offline ? null : sampleStatus(),
+            lastKnownStatus: lastKnown ? sampleStatus() : null,
+            feedback: feedback,
             message: empty
                 ? 'Add your first PC to get started.'
                 : offline
@@ -232,6 +236,31 @@ void main() {
     }
     return appearance;
   }
+
+  testWidgets('Reconnect and command feedback share the PC status gutter', (
+    tester,
+  ) async {
+    await render(
+      tester,
+      offline: true,
+      lastKnown: true,
+      feedback: 'A command could not be sent. No automatic retry was sent.',
+    );
+    final statusLeft = tester
+        .getTopLeft(find.byKey(const Key('connection-status')))
+        .dx;
+    expect(
+      tester
+          .getTopLeft(find.text('Last known readings · checking this PC…'))
+          .dx,
+      statusLeft,
+    );
+    expect(
+      tester.getTopLeft(find.byKey(const Key('command-feedback'))).dx,
+      statusLeft,
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   test('Appearance persists independently of saved PC credentials', () async {
     FlutterSecureStorage.setMockInitialValues({

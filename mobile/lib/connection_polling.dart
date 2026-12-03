@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'connection.dart';
+import 'pc_stats_cache.dart';
 import 'selected_connection.dart';
 import 'bluetooth_connection.dart';
 import 'connection_diagnostics.dart';
@@ -27,9 +28,32 @@ class PcConnectionPolling {
   PcApiException? _upgradeRejection;
   int _generation = 0, _upgradeCursor = 0, _lastUpgradeTick = -1;
   PcApi? _api;
+  int _lifetime = 0;
+  final stats = PcStatsCache();
   Timer? _timer;
   int _ticks = 0;
   bool _refreshing = false;
+  Completer<void>? _idle;
+  Future<void> get whenIdle => _idle?.future ?? Future<void>.value();
+  Map<String, dynamic>? cachedStatus;
+  PcDeviceLists? cachedDevices;
+  DateTime? verifiedAt, retryAt;
+  bool get recentlyVerified =>
+      _api != null &&
+      verifiedAt != null &&
+      DateTime.now().difference(verifiedAt!) < const Duration(seconds: 10);
+  Duration get retryRemaining {
+    final remaining = retryAt?.difference(DateTime.now()) ?? Duration.zero;
+    return remaining.isNegative ? Duration.zero : remaining;
+  }
+
+  void rateLimited(PcApiException error) {
+    retryAt = DateTime.now().add(
+      error.retryAfter ?? const Duration(seconds: 60),
+    );
+  }
+
+  bool tick() => ++_ticks % 5 == 0;
 
   PcConnectionPolling({
     required this.createApi,
@@ -41,7 +65,7 @@ class PcConnectionPolling {
 
   void start(void Function(bool retryTick) onTick) {
     _timer = Timer.periodic(const Duration(seconds: 2), (_) {
-      onTick(++_ticks % 5 == 0);
+      onTick(tick());
     });
   }
 
@@ -54,10 +78,14 @@ class PcConnectionPolling {
     required Future<bool> Function(PcStatusReading reading) onStatus,
     required void Function(PcDeviceLists lists) onDevices,
     required void Function(Object error) onFailure,
+    Set<String>? devicePaths,
   }) async {
-    if (_refreshing) return;
+    if (_refreshing || retryRemaining > Duration.zero) return;
+    final lifetime = _lifetime;
+    bool current() => lifetime == _lifetime && isCurrent();
     final client = _api;
     _refreshing = true;
+    final completion = _idle = Completer<void>();
     try {
       Map<String, dynamic> status;
       VerifiedPcConnection? recovered;
@@ -93,9 +121,9 @@ class PcConnectionPolling {
                 ),
           );
         } catch (error) {
-          if (!isCurrent()) return;
-          disconnect();
-          if (error is PcApiException && error.statusCode == 401) rethrow;
+          if (!current()) return;
+          if (error is PcApiException) rethrow;
+          _resetTransport();
           onReconnecting();
           recovered = await connectSelectedPc(
             profile,
@@ -111,7 +139,7 @@ class PcConnectionPolling {
       }
 
       if (recovered != null) {
-        if (!isCurrent() || !canAdoptConnection()) {
+        if (!current() || !canAdoptConnection()) {
           if (!identical(recovered.api, _api)) recovered.api.close();
           return;
         }
@@ -119,27 +147,40 @@ class PcConnectionPolling {
         _api = recovered.api;
       }
 
-      if (!isCurrent()) return;
+      if (!current()) return;
       final active = _api!;
+      cachedStatus = Map<String, dynamic>.from(status);
+      verifiedAt = DateTime.now();
       final loadDevices = await onStatus((
         client: active,
         status: status,
         recoveredProfile: recovered?.profile,
       ));
-      if (isCurrent()) {
-        _checkPreferredRoute(profile, addresses, active, isCurrent);
+      if (current()) {
+        _checkPreferredRoute(profile, addresses, active, current);
       }
       if (loadDevices) {
-        final lists = await _loadDevices(active);
-        if (isCurrent()) onDevices(lists);
+        final lists = await _loadDevices(active, paths: devicePaths);
+        if (current()) {
+          cachedDevices = lists;
+          onDevices(lists);
+        }
       }
     } catch (error) {
-      if (isCurrent()) {
-        disconnect();
+      if (current()) {
+        if (error is PcApiException && error.statusCode != 401) {
+          if (error.statusCode == 429) rateLimited(error);
+        } else {
+          disconnect(
+            clearReadings: error is PcApiException && error.statusCode == 401,
+          );
+        }
         onFailure(error);
       }
     } finally {
       _refreshing = false;
+      completion.complete();
+      if (identical(_idle, completion)) _idle = null;
     }
   }
 
@@ -216,14 +257,27 @@ class PcConnectionPolling {
     }());
   }
 
-  Future<PcDeviceLists> _loadDevices(PcApi client) async {
-    final errors = <String, String>{};
+  Future<PcDeviceLists> _loadDevices(PcApi client, {Set<String>? paths}) async {
+    final previous = cachedDevices;
+    final errors = <String, String>{...?previous?.errors};
     Future<List<dynamic>> load(String path, String label) async {
+      if (paths != null && previous != null && !paths.contains(path)) {
+        return switch (path) {
+          '/audio/outputs' => previous.outputs,
+          '/monitors' => previous.monitors,
+          _ => previous.shortcuts,
+        };
+      }
       try {
-        return await client.request(path) as List<dynamic>;
+        final result = await client.request(path) as List<dynamic>;
+        errors.remove(path);
+        return result;
       } catch (error) {
         // A revoked credential invalidates connectivity, even on an optional read.
-        if (error is PcApiException && error.statusCode == 401) rethrow;
+        if (error is PcApiException &&
+            (error.statusCode == 401 || error.statusCode == 429)) {
+          rethrow;
+        }
         final detail = error is PcApiException
             ? ' (HTTP ${error.statusCode})'
             : '';
@@ -250,18 +304,47 @@ class PcConnectionPolling {
     Iterable<String> addresses,
     Future<void> Function(VerifiedPcConnection) onVerified,
   ) async {
-    final connection = await connectSelectedPc(profile, addresses);
-    try {
-      await onVerified(connection);
-    } finally {
-      connection.api.close();
+    final generation = _lifetime;
+    await refresh(
+      profile,
+      addresses,
+      isCurrent: () => generation == _lifetime,
+      canAdoptConnection: () => true,
+      onReconnecting: () {},
+      onStatus: (reading) async {
+        await onVerified(
+          VerifiedPcConnection(
+            reading.recoveredProfile ?? reading.client.verifiedProfile,
+            reading.client,
+            reading.status,
+          ),
+        );
+        return false;
+      },
+      onDevices: (_) {},
+      onFailure: (error) =>
+          Error.throwWithStackTrace(error, StackTrace.current),
+    );
+  }
+
+  void disconnect({bool clearReadings = false}) {
+    _lifetime++;
+    _resetTransport();
+    if (clearReadings) {
+      cachedStatus = null;
+      cachedDevices = null;
+      stats.invalidate();
+      stats.response = null;
+      stats.receivedAt = null;
     }
   }
 
-  void disconnect() {
+  void _resetTransport() {
     _generation++;
     _api?.close();
     _api = null;
+    verifiedAt = null;
+    retryAt = null;
     _upgradeApi?.close();
     _upgradeApi = null;
     _upgrade?.api.close();
@@ -273,6 +356,6 @@ class PcConnectionPolling {
 
   void dispose() {
     _timer?.cancel();
-    disconnect();
+    disconnect(clearReadings: true);
   }
 }

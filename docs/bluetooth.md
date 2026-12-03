@@ -1,6 +1,6 @@
 # Bluetooth secondary connection
 
-TapMyPC Android supports encrypted Classic Bluetooth RFCOMM with the Windows host. See [current versions](setup.md#versions-and-qr-visibility).
+TapMyPC Android supports encrypted Classic Bluetooth RFCOMM with the Windows host. See [current versions](setup.md#versions).
 
 ## Setup and normal use
 
@@ -34,7 +34,14 @@ Connection recovery sends only read-only status probes. A failed command is repo
 
 ## Platform implementation and limits
 
-WindowsRfcommServer owns adapter checks, advertisement, encrypted accept, four concurrent streams, cancellation, and cleanup. Its target must be loopback. WinRT stream adapters disable buffering so small TLS/HTTP messages are delivered immediately. BluetoothConnectionHost composes that transport with the existing ApiHost and shared Core services. When Windows resumes with connections enabled, TapMyPC closes the old Bluetooth listener and advertises the service again. The existing ten-second host health check retries if the radio is still coming back. It also renews certificates without changing the identity key.
+The Rust Bluetooth adapter owns advertisement, encrypted accept, four concurrent
+streams and forwarding to its process-owned loopback HTTPS listener. Teardown
+stops accepting, cancels/drains forwarding children and then stops that listener.
+Radio readiness distinguishes a failed/Unknown reading from confirmed Off: an
+unknown query retains an existing listener, while explicit disable or known Off
+stops it. Resume-driven reconciliation restarts the listener as needed. Native
+status reads have bounded waits. See [architecture](architecture.md) and
+[known limitations](known-limitations.md).
 
 Android requests BLUETOOTH_CONNECT on Android 12+; legacy Bluetooth permissions are restricted to Android 11 and earlier. It needs no Bluetooth scanning or location permission because the authenticated PC supplies its address. Optional HTTP requests share one Bluetooth TLS/RFCOMM stream rather than opening simultaneous same-service connections. Native sockets have bounded connection timeouts and close when the Dart client, profile, or activity closes. Nearby devices permission denial and disabled radios remain visible; Wi-Fi stays available.
 
@@ -46,8 +53,8 @@ The connection uses Classic Bluetooth RFCOMM. Adapter support, driver policies, 
 - [Android secure Bluetooth sockets](https://developer.android.com/develop/connectivity/bluetooth/connect-bluetooth-devices)
 - [WinRT buffering and latency](https://learn.microsoft.com/en-us/windows/apps/develop/performance/optimize-file-access)
 
-## Recovery and diagnostics update (Windows 0.19.13 / Android 0.19.11)
+## Recovery and diagnostics
 
 A working Bluetooth status connection continues its regular polling while Automatic checks one preferred network endpoint on a separate client. Checks rotate across the bounded candidate list on the ten-second retry cadence, with a four-second local or eight-second Tailscale request limit. A successful candidate is held until the next safe polling boundary; commands in progress retain their current client. Replaced profiles, disconnect and disposal close outstanding candidates, and late results are discarded. Authentication rejection stops recovery rather than bypassing revocation through Bluetooth. Commands are never replayed.
 
-The PC's Bluetooth API now records safe status/enrollment request IDs, HTTP results and elapsed times using the same diagnostics facility as network listeners. Verbose logs also record RFCOMM stream acceptance/closure and listener-state changes. Android labels the tunneled HTTPS diagnostic requests Bluetooth, with the same request ID visible on the PC. No tokens, codes, payloads or raw Bluetooth traffic are logged. A failure before HTTP may have a stream event but no matching API request.
+The PC's Bluetooth API records safe status/enrollment request IDs, HTTP results and elapsed times using the same diagnostics facility as network listeners. Verbose logs also record RFCOMM stream acceptance/closure and listener-state changes. Android labels the tunneled HTTPS diagnostic requests Bluetooth, with the same request ID visible on the PC. No tokens, codes, payloads or raw Bluetooth traffic are logged. A failure before HTTP may have a stream event but no matching API request.

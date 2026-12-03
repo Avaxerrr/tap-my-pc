@@ -20,7 +20,7 @@ internal static class Program
     {
         var app = new Application();
         app.Dispatcher.InvokeAsync(async () => {
-            try { await Run(); app.Shutdown(0); }
+            try { if (Environment.GetCommandLineArgs().Contains("--render-reference")) await ReferenceRender.Run(); else await Run(); app.Shutdown(0); }
             catch (Exception ex) { Console.Error.WriteLine(ex); app.Shutdown(1); }
         });
         app.Run();

@@ -19,3 +19,17 @@ artifacts/
 **/shortcuts.json
 
 **/identity.json
+
+# Local working records and browser automation output.
+docs/internal/
+.playwright-mcp/
+AGENTS.md
+docs/publishing-local.md
+docs/implementation-plan.md
+docs/product-scope.md
+docs/verification.md
+docs/versioning.md
+docs/wake-investigation.md
+docs/remote-wake-handoff.md
+docs/rust-migration.md
+docs/rust-migration-inventory.md

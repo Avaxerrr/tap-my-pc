@@ -31,14 +31,26 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
-        with:
-          global-json-file: global.json
-      - name: Build and test the solution
+          # Enforce the production boundary: no C# src/ checkout or .NET build.
+          sparse-checkout: |
+            rust
+            assets
+            tools
+      - name: Set up Rust 1.95.0
         run: |
-          dotnet build TapMyPC.sln -c Release -m:1
+          rustup toolchain install 1.95.0 --profile minimal --component rustfmt --component clippy
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet test TapMyPC.sln -c Release -m:1 --no-build
+          rustup default 1.95.0
+      - name: Check the Rust replacement
+        run: |
+          cargo fmt --all --check --manifest-path rust/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustfmt --check rust/windows_resources.rs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --workspace --locked --manifest-path rust/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --workspace --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package and verify Windows x64
         id: package
         if: github.event_name == 'workflow_dispatch'
@@ -47,31 +59,10 @@ jobs:
           [xml]$settings = Get-Content -Raw Directory.Build.props
           $version = $settings.Project.PropertyGroup.Version
           $build = $settings.Project.PropertyGroup.BuildNumber
-          $publish = Join-Path $env:RUNNER_TEMP 'TapMyPC-Publish'
-          dotnet publish src/TapMyPC.Desktop -c Release -p:PublishProfile=WindowsSingleFile -o $publish
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
           $expected = "$version+$build"
-          $exe = Get-Item -LiteralPath (Join-Path $publish 'TapMyPC.exe')
-          if ($exe.VersionInfo.ProductVersion -ne $expected -or $exe.VersionInfo.FileVersion -ne "$version.$build") {
-            throw "Expected Windows product version $expected."
-          }
-          $sidecars = Get-ChildItem -LiteralPath $publish -File -Recurse |
-            Where-Object { $_.FullName -ne $exe.FullName -and $_.Extension -notin '.txt', '.pdb' }
-          if ($sidecars) {
-            throw "Unexpected files beside the bundled executable: $($sidecars.Name -join ', ')."
-          }
-
           $package = Join-Path $env:RUNNER_TEMP 'TapMyPC-Package'
-          New-Item -ItemType Directory -Path $package | Out-Null
-          Copy-Item -LiteralPath $exe.FullName,LICENSE,THIRD_PARTY_NOTICES.md -Destination $package
-          $licenses = Get-ChildItem -LiteralPath $publish -Filter '*.txt' -File -Recurse | Sort-Object Name
-          $notices = foreach ($license in $licenses) {
-            "===== $($license.BaseName) ====="
-            (Get-Content -LiteralPath $license.FullName -Raw).TrimEnd()
-            ''
-          }
-          Set-Content -LiteralPath (Join-Path $package 'THIRD-PARTY-LICENSES.txt') -Value $notices
+          ./tools/Stage-RustRelease.ps1 -Destination $package
+          ./tools/Test-RustPackageUpdate.ps1 -PackageDirectory $package
           "release_tag=windows-v$expected" >> $env:GITHUB_OUTPUT
           "Packaged Windows $expected"
       - name: Upload the Windows package
@@ -81,6 +72,38 @@ jobs:
           name: tapmypc-windows
           path: ${{ runner.temp }}/TapMyPC-Package/
           if-no-files-found: error
+
+  csharp-reference:
+    name: C# reference checks
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'android'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          global-json-file: global.json
+      - name: Build and test the retained C# reference
+        run: |
+          dotnet build TapMyPC.sln -c Release -m:1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet test TapMyPC.sln -c Release -m:1 --no-build
+
+  rust-core-linux:
+    name: Portable Rust core
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Test core without Windows or UI adapters
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          cargo +1.95.0 test --locked --manifest-path rust/Cargo.toml -p tapmypc-core
 
   android:
     name: Android
@@ -204,10 +227,10 @@ jobs:
         run: |
           version="${TAG#windows-v}"
           package="TapMyPC-${version/+/-build}-win-x64.zip"
-          (cd packages/windows && zip -q "../../$package" TapMyPC.exe LICENSE THIRD_PARTY_NOTICES.md THIRD-PARTY-LICENSES.txt)
+          (cd packages/windows && zip -qr "../../$package" .)
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
             --title "TapMyPC Windows ${{ needs.windows.outputs.release_tag }}" \
-            --notes "Extract the ZIP and open TapMyPC.exe. Requires the .NET 10 Windows Desktop and ASP.NET Core runtimes. License notices are included." \
+            --notes "Extract the complete ZIP and open TapMyPC.exe. Includes the native Rust background host, on-demand settings and dependency notices. No separate .NET or Visual C++ runtime installation is required. See the setup guide before replacing an existing installation." \
             "$package"
       - name: Draft Android release
         if: needs.android.result == 'success'
